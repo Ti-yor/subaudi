@@ -3,6 +3,11 @@ import type { AnchorType, Explanation, OverviewType } from "../contracts";
 import { MarkdownView } from "./MarkdownView";
 import { Icon } from "./icons";
 import { mod } from "./kit";
+import { RegionImage } from "./LibraryDialogs";
+/** A framed region whose quote is only the placeholder has nothing worth showing as text. */
+const placeholder = (a: AnchorType) => !!a.region && /^（第 \d+ 页框选区域/.test(a.quote);
+const Shot = ({ a }: { a: AnchorType }) =>
+  a.region ? <RegionImage id={a.region.image} alt={`第 ${a.region.page + 1} 页框选区域`} /> : null;
 
 export type Target = { anchor: AnchorType; parent: string | null };
 export type Failure = { text: string; settings?: boolean; retry?: () => void };
@@ -128,7 +133,8 @@ export function Margin({
         )}
         {busy ? (
           <>
-            {quote && <blockquote className={"note-quote" + (quote.length > 120 ? " long" : "")}>{quote}</blockquote>}
+            {draft && <Shot a={draft.anchor} />}
+            {quote && !(draft && placeholder(draft.anchor)) && <blockquote className={"note-quote" + (quote.length > 120 ? " long" : "")}>{quote}</blockquote>}
             <div className="working" role="status">
               <span className="spinner" />
               {stage || "正在解释…"}
@@ -148,9 +154,13 @@ export function Margin({
           </>
         ) : draft ? (
           <>
-            <blockquote className={"note-quote" + (draft.anchor.quote.length > 120 ? " long" : "")}>
-              {draft.anchor.quote}
-            </blockquote>
+            <Shot a={draft.anchor} />
+            {!placeholder(draft.anchor) && (
+              <blockquote className={"note-quote" + (draft.anchor.quote.length > 120 ? " long" : "")}>{draft.anchor.quote}</blockquote>
+            )}
+            {draft.anchor.region && !draft.anchor.region.typed && (
+              <p className="tip">解释会把这块区域的截图发给 AI，需要所用模型支持图片输入。也可以点选区工具条上的“录入”，手动输入框内的文字或公式。</p>
+            )}
             <div className="composer">
               <textarea
                 ref={ask}
@@ -243,7 +253,9 @@ export function Margin({
           </>
         ) : exp ? (
           <article>
+            <Shot a={exp.anchor} />
             <blockquote
+              hidden={placeholder(exp.anchor)}
               className={"note-quote" + (exp.anchor.quote.length > 120 ? " long" : "")}
               title="点击回到原文"
               style={{ cursor: "pointer" }}

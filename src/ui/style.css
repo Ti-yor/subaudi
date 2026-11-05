@@ -963,6 +963,17 @@ kbd {
 .pdf-scroll {
   background: var(--page-bg);
   padding: 24px 24px 40vh;
+  /* Zoom and page-size changes are anchored in code; browser scroll anchoring would fight it. */
+  overflow-anchor: none;
+  /* A scrollbar appearing/disappearing must not change "fit width" and re-trigger a zoom. */
+  scrollbar-gutter: stable;
+  /* Only the text layers are selectable, so a drag that leaves the text cannot
+     run off into page backgrounds, placeholders or the status bar. */
+  user-select: none;
+}
+.statusbar,
+.reader-bar {
+  user-select: none;
 }
 .pdf-page {
   position: relative;
@@ -1068,8 +1079,29 @@ kbd {
   cursor: default;
   user-select: none;
 }
-.textLayer.selecting .endOfContent {
+.textLayer.selecting .endOfContent,
+.ocr-layer.selecting .endOfContent {
   top: 0;
+}
+.ocr-layer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+}
+.ocr-layer span {
+  z-index: 1;
+}
+.textLayer[data-main-rotation="90"] {
+  transform: rotate(90deg) translateY(-100%);
+}
+.textLayer[data-main-rotation="180"] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+.textLayer[data-main-rotation="270"] {
+  transform: rotate(270deg) translateX(-100%);
 }
 .ocr-layer {
   position: absolute;
@@ -2608,4 +2640,248 @@ kbd {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* ───────── library reordering ───────── */
+.doc-row.dragging {
+  opacity: 0.45;
+}
+.doc-row.drop-before::before,
+.doc-row.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.doc-row.drop-before::before {
+  top: -1px;
+}
+.doc-row.drop-after::after {
+  bottom: -1px;
+}
+
+/* ───────── library: collections (课程/书架) and tags ───────── */
+.shelves {
+  flex: none;
+  max-height: 30%;
+  overflow: auto;
+  padding: 0 8px 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--rule);
+}
+.shelf-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px 0 calc(8px + var(--depth, 0) * 14px);
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.shelf-row .icon {
+  flex: none;
+  color: var(--ink-3);
+}
+.shelf-row .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shelf-row small {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+.shelf-row:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.shelf-row[aria-current="true"] {
+  background: var(--sunken);
+  color: var(--ink);
+  font-weight: 600;
+}
+.shelf-row.drop-into {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  background: var(--accent-soft);
+}
+.shelf-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 4px 2px;
+}
+.shelf-tags button,
+.tag-suggest button {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--rule);
+  border-radius: 11px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.shelf-tags button[aria-pressed="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+.side-tabs .grow {
+  flex: 0 0 4px;
+}
+.side-tabs .icon-btn {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+.shelf-dialog {
+  width: min(520px, calc(100vw - 40px));
+}
+.shelf-tree {
+  max-height: 220px;
+  overflow: auto;
+  margin-bottom: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+.shelf-tree .check {
+  margin: 4px 0;
+}
+.tag-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 4px 6px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-md);
+  background: var(--paper);
+}
+.tag-box input {
+  flex: 1;
+  min-width: 120px;
+  height: 26px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  outline: none;
+}
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  padding: 0 4px 0 9px;
+  border-radius: 12px;
+  background: var(--sunken);
+  font-size: 12px;
+}
+.tag-chip button {
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+.tag-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+/* ───────── search: kinds and colours ───────── */
+.palette-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 16px 0;
+}
+.palette-filters .grow {
+  flex: 1;
+}
+.color-filter {
+  display: flex;
+  gap: 5px;
+}
+.color-filter button {
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--c);
+  opacity: 0.45;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.12);
+}
+.color-filter button[aria-pressed="true"] {
+  opacity: 1;
+  box-shadow: 0 0 0 2px var(--raised), 0 0 0 3.5px var(--ink);
+}
+.palette-item .hit-swatch {
+  flex: none;
+  width: 4px;
+  align-self: stretch;
+  margin: 2px 4px 2px 6px;
+  border-radius: 2px;
+  background: var(--hl, var(--rule-strong));
+}
+.palette-item .main .hit-title {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+/* ───────── framed regions ───────── */
+.pdf-scroll.framing .pdf-page,
+.pdf-scroll.framing .textLayer,
+.pdf-scroll.framing .ocr-layer {
+  cursor: crosshair;
+}
+.frame-box {
+  position: absolute;
+  z-index: 4;
+  border: 1.5px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  pointer-events: none;
+}
+.region-box {
+  position: absolute;
+  padding: 0;
+  border: 2px solid var(--hl);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--hl) 12%, transparent);
+  pointer-events: auto;
+  cursor: pointer;
+}
+.region-box:hover {
+  background: color-mix(in srgb, var(--hl) 24%, transparent);
+}
+.region-shot {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  margin: 0 0 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: #fff;
+  object-fit: contain;
+}
+.region-shot.loading {
+  height: 80px;
+  background: var(--sunken);
 }

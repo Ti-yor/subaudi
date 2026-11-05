@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
-import type { API, AnnotationType, Doc, DocMeta, Explanation, OverviewType, SearchHit, State, Theme } from "../contracts";
+import type { API, AnnotationType, CollectionCommand, Doc, DocMeta, Explanation, HitKind, NotesExportOptions, OverviewType, SearchHit, State, Theme } from "../contracts";
 import { readSelection } from "./selection";
 import { Icon } from "./icons";
 import {
@@ -25,6 +25,8 @@ import { Palette, type Command } from "./Palette";
 import { SettingsDialog, type ReadingPrefs, type SettingsTab } from "./Settings";
 import { AnkiPanel } from "./AnkiPanel";
 import { highlightColors } from "./PdfPage";
+import { ExportNotesDialog, NameDialog, RegionImage, ShelfDialog, collectionPath, collectionTree } from "./LibraryDialogs";
+import { forgetPosition, getPosition, initSession, patchSession, positionsVersion, setPosition, subscribePositions } from "./reading";
 
 declare global {
   interface Window {
@@ -46,6 +48,21 @@ const fmtLabel = (f: string) => (f === "snapshot" ? "快照" : f.toUpperCase());
 const needsSettings = (msg: string) => /API Key|设置|401|402|403|模型|服务地址/.test(msg);
 
 type Sel = { target: Target; x: number; y: number; below: boolean };
+/** Which part of the library the sidebar shows. */
+type ShelfFilter = { type: "all" } | { type: "collection"; id: string } | { type: "tag"; name: string };
+type Dialog =
+  | { kind: "name"; title: string; label: string; initial?: string; confirm: string; submit: (name: string) => Promise<void> }
+  | { kind: "shelf"; doc: string }
+  | { kind: "export"; title: string; docs: string[] }
+  | { kind: "typed"; target: Target };
+const loadFilter = (): ShelfFilter => {
+  try {
+    const f = JSON.parse(localStorage.getItem("library-filter") || "null");
+    return f && (f.type === "collection" || f.type === "tag" || f.type === "all") ? f : { type: "all" };
+  } catch {
+    return { type: "all" };
+  }
+};
 
 function App() {
   const [state, setState] = useState<State | null>(null);
@@ -66,7 +83,11 @@ function App() {
   const [sel, setSel] = useState<Sel | null>(null);
   const [note, setNote] = useState<AnnotationType | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
-  const [palette, setPalette] = useState<string | null>(null);
+  const [palette, setPalette] = useState<{ q: string; kind?: HitKind | "all" } | null>(null);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [filter, setFilterState] = useState<ShelfFilter>(loadFilter);
+  const [framing, setFraming] = useState(false);
+  const [dropShelf, setDropShelf] = useState<string | null>(null);
   const [menu, setMenu] = useState<MenuState>(null);
   const [dragging, setDragging] = useState(false);
   const [readerStatus, setReaderStatus] = useState<ReaderStatus>(null);
@@ -75,11 +96,11 @@ function App() {
   const textScroll = useRef<HTMLDivElement>(null),
     marginScroll = useRef<HTMLDivElement>(null),
     readerRoot = useRef<HTMLDivElement>(null);
-  const scrolls = useRef<Record<string, number>>({});
+  const restoring = useRef<{ doc: string; until: number } | null>(null);
+  const [dragDoc, setDragDoc] = useState<{ id: string; over?: string; after?: boolean } | null>(null);
   const generation = useRef(0);
   const initialized = useRef(false);
   const locate = useRef<{ doc: string; block: string } | null>(null);
-  const sessionTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   /* ───── theme & reading prefs ───── */
   useEffect(() => {
@@ -113,7 +134,7 @@ function App() {
         setExpId(savedExp);
         setPanel(true);
       }
-      scrolls.current = (s.session.scrolls ?? {}) as Record<string, number>;
+      initSession(s.session);
     }
     return s;
   }, []);
@@ -157,17 +178,112 @@ function App() {
   );
   const canAsk = !!state?.hasKey && !!state?.settings.cloud;
 
-  /* ───── session ───── */
-  const saveSession = () => {
-    clearTimeout(sessionTimer.current);
-    sessionTimer.current = setTimeout(() => {
-      void api.session({ docId, expId, scrolls: scrolls.current }).catch(() => {});
-    }, 500);
+  /* ───── library filter (collections / tags) ───── */
+  const setFilter = (f: ShelfFilter) => {
+    setFilterState(f);
+    localStorage.setItem("library-filter", JSON.stringify(f));
   };
+  const tree = useMemo(() => collectionTree(state?.collections ?? []), [state?.collections]);
+  const allTags = useMemo(
+    () => [...new Set((state?.docs ?? []).flatMap((d) => d.tags))].sort((a, b) => a.localeCompare(b, "zh")),
+    [state?.docs],
+  );
+  const inCollection = useCallback(
+    (d: DocMeta, id: string) => {
+      // A document filed under "第一章" also shows up under its course.
+      const under = new Set([id]);
+      for (const { c } of tree) if (c.parent && under.has(c.parent)) under.add(c.id);
+      return d.collections.some((c) => under.has(c));
+    },
+    [tree],
+  );
+  const filterValid =
+    filter.type === "all" ||
+    (filter.type === "collection" && !!state?.collections.some((c) => c.id === filter.id)) ||
+    (filter.type === "tag" && allTags.includes(filter.name));
+  const shelfDocs = useMemo(() => {
+    const docs = state?.docs ?? [];
+    if (!filterValid || filter.type === "all") return docs;
+    return docs.filter((d) => (filter.type === "collection" ? inCollection(d, filter.id) : d.tags.includes(filter.name)));
+  }, [state?.docs, filter, filterValid, inCollection]);
+  const filterLabel =
+    filterValid && filter.type === "collection"
+      ? collectionPath(filter.id, state?.collections ?? [])
+      : filterValid && filter.type === "tag"
+        ? "#" + filter.name
+        : "";
+  const shelfCmd = async (c: CollectionCommand) => {
+    try {
+      const r = await api.collections(c);
+      await refresh();
+      return r ?? undefined;
+    } catch (e) {
+      toastError(e);
+      return undefined;
+    }
+  };
+  const newCollection = (parent: string | null = null) =>
+    setDialog({
+      kind: "name",
+      title: parent ? "新建子分组" : "新建分组",
+      label: "名称（例如 高等数学、大二上、第一章）",
+      confirm: "新建",
+      submit: async (name) => {
+        const id = await shelfCmd({ op: "create", name, parent });
+        if (typeof id === "string") setFilter({ type: "collection", id });
+      },
+    });
+  const exportNotes = async (docs: string[], o: NotesExportOptions) => {
+    setDialog(null);
+    try {
+      const r = await api.exportNotes(docs, o);
+      if (!r) return;
+      const summary = `已导出 ${r.files} 个文件（${r.notes} 条批注、${r.explanations} 条解释）${r.empty ? `，${r.empty} 份资料没有笔记已跳过` : ""}`;
+      toast(r.warnings.length ? summary + " · " + r.warnings.join("；") : summary + " · " + r.path, r.warnings.length ? { kind: "error" } : {});
+    } catch (e) {
+      toastError(e);
+    }
+  };
+  /* ───── session ───── */
   useEffect(() => {
-    if (initialized.current) saveSession();
+    if (initialized.current) patchSession({ docId, expId });
   }, [docId, expId]);
-  // Restore text scroll position once a document is rendered, or perform a pending jump.
+  /* Reflowed text: remember the block at the top of the view (survives font and width changes). */
+  const recordText = (d: Doc) => {
+    const s = textScroll.current;
+    if (!s || (restoring.current?.doc === d.id && Date.now() < restoring.current.until)) return;
+    restoring.current = null;
+    const top = s.getBoundingClientRect().top + 1;
+    const blocks = s.querySelectorAll<HTMLElement>("section.block");
+    let lo = 0,
+      hi = blocks.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (blocks[mid].getBoundingClientRect().bottom <= top) lo = mid + 1;
+      else hi = mid;
+    }
+    const el = blocks[lo];
+    const progress = s.scrollTop / Math.max(1, s.scrollHeight - s.clientHeight);
+    if (!el) return setPosition(d.id, { top: s.scrollTop, progress });
+    const r = el.getBoundingClientRect();
+    setPosition(d.id, {
+      block: el.id.replace(/^block-/, ""),
+      offset: r.height ? Math.max(0, Math.min(1, (top - r.top) / r.height)) : 0,
+      top: s.scrollTop,
+      progress,
+    });
+  };
+  const restoreText = (d: Doc) => {
+    const s = textScroll.current,
+      p = getPosition(d.id);
+    if (!s) return;
+    if (!p) return void (s.scrollTop = 0);
+    const el = p.block ? document.getElementById("block-" + p.block) : null;
+    if (el)
+      s.scrollTop = el.getBoundingClientRect().top - s.getBoundingClientRect().top + s.scrollTop + (p.offset ?? 0) * el.offsetHeight;
+    else s.scrollTop = p.top ?? 0;
+  };
+  // Restore the reading position once a document is rendered, or perform a pending jump.
   useEffect(() => {
     if (!doc || doc.id !== docId) return;
     requestAnimationFrame(() => {
@@ -175,10 +291,33 @@ function App() {
       if (target && target.doc === doc.id) {
         locate.current = null;
         locateBlock(doc, target.block);
-      } else if (doc.format !== "pdf" && textScroll.current)
-        textScroll.current.scrollTop = scrolls.current["doc:" + doc.id] ?? 0;
+      } else if (doc.format !== "pdf" && textScroll.current) {
+        // Images and fonts keep loading for a moment; hold the spot until the reader takes over.
+        restoring.current = { doc: doc.id, until: Date.now() + 4000 };
+        restoreText(doc);
+      }
     });
+    if (doc.format === "pdf") return;
+    const column = textScroll.current?.querySelector(".text-column");
+    const settle = new ResizeObserver(() => {
+      if (restoring.current?.doc === doc.id && Date.now() < restoring.current.until) restoreText(doc);
+    });
+    if (column) settle.observe(column);
+    const takeOver = () => {
+      if (restoring.current?.doc === doc.id) restoring.current = null;
+    };
+    // Any reader action (scrolling, clicking the outline or a search hit, typing) ends the hold.
+    const events = ["wheel", "pointerdown", "keydown", "touchstart"] as const;
+    events.forEach((e) => addEventListener(e, takeOver, { capture: true, passive: true }));
+    return () => {
+      settle.disconnect();
+      events.forEach((e) => removeEventListener(e, takeOver, { capture: true }));
+    };
   }, [doc?.id, docId]);
+  // Font size / column width changes reflow the text: keep the same passage at the top.
+  useEffect(() => {
+    if (doc && doc.format !== "pdf") requestAnimationFrame(() => restoreText(doc));
+  }, [prefs.size, prefs.width, prefs.font]);
 
   /* ───── navigation ───── */
   const openDoc = (id: string) => {
@@ -186,6 +325,7 @@ function App() {
     generation.current++;
     setDocId(id);
     setView("read");
+    setFraming(false);
     setDraft(null);
     setOverview(null);
     setFailure(null);
@@ -290,8 +430,9 @@ function App() {
   };
   useEffect(() => {
     if (!sel) return;
+    // A framed region has no text selection behind it; only a new frame, Esc or scrolling dismisses it.
     const change = () => {
-      if (getSelection()?.isCollapsed) setSel(null);
+      if (!sel.target.anchor.region && getSelection()?.isCollapsed) setSel(null);
     };
     const hide = () => setSel(null);
     document.addEventListener("selectionchange", change);
@@ -421,10 +562,41 @@ function App() {
         setExpId("");
       }
       if (kind === "explanations" && (id === expId || path.some((p) => p.id === id))) setExpId("");
+      if (kind === "docs") forgetPosition(id);
       await refresh();
     } catch (e) {
       toastError(e);
     }
+  };
+
+  /* ───── library order ───── */
+  /** Moves a document to position `to` of the list currently shown (which may be filtered). */
+  const moveDoc = async (id: string, to: number) => {
+    if (!state) return;
+    const ids = state.docs.map((d) => d.id),
+      shown = shelfDocs.map((d) => d.id).filter((x) => x !== id);
+    if (!ids.includes(id)) return;
+    ids.splice(ids.indexOf(id), 1);
+    to = Math.max(0, Math.min(shown.length, to));
+    if (to < shown.length) ids.splice(ids.indexOf(shown[to]), 0, id);
+    else if (shown.length) ids.splice(ids.indexOf(shown[shown.length - 1]) + 1, 0, id);
+    else ids.push(id);
+    if (ids.every((x, i) => x === state.docs[i].id)) return;
+    const byId = new Map(state.docs.map((d) => [d.id, d]));
+    setState({ ...state, docs: ids.map((x) => byId.get(x)!) });
+    try {
+      await api.reorder(ids);
+    } catch (e) {
+      toastError(e);
+      await refresh();
+    }
+  };
+  const dropDoc = (overId: string, after: boolean) => {
+    const id = dragDoc?.id;
+    setDragDoc(null);
+    if (!id || !state || id === overId) return;
+    const rest = shelfDocs.map((d) => d.id).filter((x) => x !== id);
+    void moveDoc(id, rest.indexOf(overId) + (after ? 1 : 0));
   };
 
   /* ───── hotkeys ───── */
@@ -440,17 +612,29 @@ function App() {
     { id: "theme-dark", label: "主题：夜间", icon: "sun", run: () => setTheme("dark") },
     { id: "settings", label: "设置", icon: "settings", keys: mod + "+,", run: () => setSettingsTab("ai") },
     { id: "usage", label: "查看用量", icon: "layers", run: () => setSettingsTab("usage") },
+    ...(doc ? [{ id: "notes-md", label: "导出本资料的笔记（Markdown）…", icon: "download" as const, run: () => setDialog({ kind: "export", title: `《${doc.name.replace(/\.[^.]+$/, "")}》`, docs: [doc.id] }) }] : []),
+    {
+      id: "notes-md-all",
+      label: filterLabel ? `导出“${filterLabel}”的笔记（Markdown）…` : "导出全部笔记（Markdown）…",
+      icon: "download",
+      run: () => setDialog({ kind: "export", title: filterLabel ? `“${filterLabel}”中的 ${shelfDocs.length} 份资料` : `全部 ${state?.docs.length ?? 0} 份资料`, docs: shelfDocs.map((d) => d.id) }),
+    },
+    { id: "browse-notes", label: "浏览批注…", icon: "pen", run: () => setPalette({ q: "", kind: "note" }) },
+    { id: "browse-exps", label: "浏览解释…", icon: "spark", run: () => setPalette({ q: "", kind: "explanation" }) },
+    { id: "new-shelf", label: "新建分组…", icon: "folder", run: () => newCollection() },
+    ...(doc?.format === "pdf" ? [{ id: "frame", label: framing ? "退出框选" : "框选图表或公式", icon: "frame" as const, run: () => setFraming(!framing) }] : []),
     { id: "export", label: "导出备份…", icon: "download", run: () => void api.export().then((p) => p && toast("已导出到 " + p), toastError) },
   ];
   const hot = useRef<(e: KeyboardEvent) => void>(() => {});
   hot.current = (e: KeyboardEvent) => {
     const m = e.ctrlKey || e.metaKey;
     if (e.key === "Escape" && sel) return setSel(null);
+    if (e.key === "Escape" && framing) return setFraming(false);
     if (!m) return;
     const k = e.key.toLowerCase();
     if (k === "k" || (k === "f" && !e.shiftKey)) {
       e.preventDefault();
-      setPalette(k === "f" ? (getSelection()?.toString().trim().slice(0, 60) ?? "") : "");
+      setPalette({ q: k === "f" ? (getSelection()?.toString().trim().slice(0, 60) ?? "") : "" });
     } else if (k === "o") {
       e.preventDefault();
       void importDocs(null);
@@ -500,7 +684,7 @@ function App() {
           {view === "cards" ? "卡片库" : (docMeta?.name ?? "")}
         </div>
         <div className="right">
-          <button className="search-trigger" onClick={() => setPalette("")}>
+          <button className="search-trigger" onClick={() => setPalette({ q: "" })}>
             <Icon name="search" size={14} />
             <span>搜索</span>
             <kbd>{mod}+K</kbd>
@@ -541,6 +725,8 @@ function App() {
                     menuAt(e.currentTarget, [
                       { label: "打开资料…", icon: "plus", onClick: () => void importDocs(null) },
                       { label: "添加参考资料…", icon: "book", onClick: () => void importDocs(null, true) },
+                      "sep",
+                      { label: "新建分组…", icon: "folder", onClick: () => newCollection() },
                     ], "right"),
                   )
                 }
@@ -548,16 +734,135 @@ function App() {
                 <Icon name="plus" />
               </button>
             </div>
+            {(tree.length > 0 || allTags.length > 0) && (
+              <nav className="shelves" aria-label="分组与标签">
+                <button className="shelf-row" aria-current={!filterValid || filter.type === "all"} onClick={() => setFilter({ type: "all" })}>
+                  <Icon name="layers" size={14} />
+                  <span className="name">全部资料</span>
+                  <small>{state.docs.length}</small>
+                </button>
+                {tree.map(({ c, depth }) => (
+                  <button
+                    key={c.id}
+                    className={"shelf-row" + (dropShelf === c.id ? " drop-into" : "")}
+                    style={{ ["--depth" as any]: depth }}
+                    aria-current={filterValid && filter.type === "collection" && filter.id === c.id}
+                    title={dragDoc ? "松开即可把资料放进这个分组" : collectionPath(c.id, state.collections)}
+                    onClick={() => setFilter({ type: "collection", id: c.id })}
+                    onDragOver={(e) => {
+                      if (!e.dataTransfer.types.includes(DOC_MIME)) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "link";
+                      if (dropShelf !== c.id) setDropShelf(c.id);
+                    }}
+                    onDragLeave={() => dropShelf === c.id && setDropShelf(null)}
+                    onDrop={(e) => {
+                      if (!e.dataTransfer.types.includes(DOC_MIME)) return;
+                      e.preventDefault();
+                      const id = e.dataTransfer.getData(DOC_MIME);
+                      setDropShelf(null);
+                      setDragDoc(null);
+                      const d = state.docs.find((x) => x.id === id);
+                      if (!d) return;
+                      if (d.collections.includes(c.id)) return toast(`《${d.name}》已在“${c.name}”中`);
+                      void shelfCmd({ op: "assign", docs: [id], collection: c.id, add: true }).then(() => toast(`已把《${d.name}》放进“${c.name}”`));
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      const siblings = state.collections.filter((x) => x.parent === c.parent);
+                      const i = siblings.findIndex((x) => x.id === c.id);
+                      const members = state.docs.filter((d) => inCollection(d, c.id)).map((d) => d.id);
+                      setMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        items: [
+                          { label: "新建子分组…", icon: "folder", onClick: () => newCollection(c.id) },
+                          {
+                            label: "重命名…",
+                            icon: "pen",
+                            onClick: () =>
+                              setDialog({ kind: "name", title: "重命名分组", label: "名称", initial: c.name, confirm: "保存", submit: async (name) => void (await shelfCmd({ op: "rename", id: c.id, name })) }),
+                          },
+                          { label: "上移", icon: "chevronU", disabled: i <= 0, onClick: () => void shelfCmd({ op: "move", id: c.id, delta: -1 }) },
+                          { label: "下移", icon: "chevronD", disabled: i >= siblings.length - 1, onClick: () => void shelfCmd({ op: "move", id: c.id, delta: 1 }) },
+                          "sep",
+                          { label: "导出这个分组的笔记…", icon: "download", disabled: !members.length, onClick: () => setDialog({ kind: "export", title: `“${collectionPath(c.id, state.collections)}”中的 ${members.length} 份资料`, docs: members }) },
+                          "sep",
+                          {
+                            label: "删除分组",
+                            icon: "trash",
+                            danger: true,
+                            onClick: async () => {
+                              if (
+                                await confirmAction({
+                                  title: `删除分组“${c.name}”？`,
+                                  body: "只删除分组本身和它的子分组，里面的资料、批注和解释都保留在资料库中。",
+                                  confirm: "删除分组",
+                                  danger: true,
+                                })
+                              ) {
+                                await shelfCmd({ op: "delete", id: c.id });
+                                if (filter.type === "collection") setFilter({ type: "all" });
+                              }
+                            },
+                          },
+                        ],
+                      });
+                    }}
+                  >
+                    <Icon name="folder" size={14} />
+                    <span className="name">{c.name}</span>
+                    <small>{state.docs.filter((d) => inCollection(d, c.id)).length || ""}</small>
+                  </button>
+                ))}
+                {allTags.length > 0 && (
+                  <div className="shelf-tags">
+                    {allTags.map((t) => (
+                      <button key={t} aria-pressed={filterValid && filter.type === "tag" && filter.name === t} onClick={() => setFilter(filter.type === "tag" && filter.name === t ? { type: "all" } : { type: "tag", name: t })}>
+                        #{t}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </nav>
+            )}
             <div className="library">
-              {state.docs.map((d) => (
+              {shelfDocs.map((d, index) => (
                 <DocRow
                   key={d.id}
                   d={d}
                   active={d.id === docId}
                   open={() => openDoc(d.id)}
+                  drag={{
+                    dragging: dragDoc?.id === d.id,
+                    marker: dragDoc && dragDoc.id !== d.id && dragDoc.over === d.id ? (dragDoc.after ? "after" : "before") : undefined,
+                    start: () => setDragDoc({ id: d.id }),
+                    over: (after) => dragDoc && (dragDoc.over !== d.id || dragDoc.after !== after) && setDragDoc({ ...dragDoc, over: d.id, after }),
+                    drop: (after) => dropDoc(d.id, after),
+                    end: () => {
+                      setDragDoc(null);
+                      setDropShelf(null);
+                    },
+                    move: (delta) => void moveDoc(d.id, index + delta),
+                  }}
                   menu={(el) =>
                     setMenu(
                       menuAt(el, [
+                        ...(shelfDocs.length > 1
+                          ? [
+                              { label: "上移", icon: "chevronU" as const, disabled: index === 0, onClick: () => void moveDoc(d.id, index - 1) },
+                              { label: "下移", icon: "chevronD" as const, disabled: index === shelfDocs.length - 1, onClick: () => void moveDoc(d.id, index + 1) },
+                              { label: "移到最前", disabled: index === 0, onClick: () => void moveDoc(d.id, 0) },
+                              { label: "移到最后", disabled: index === shelfDocs.length - 1, onClick: () => void moveDoc(d.id, shelfDocs.length) },
+                              "sep" as const,
+                            ]
+                          : []),
+                        { label: "分组与标签…", icon: "folder", onClick: () => setDialog({ kind: "shelf", doc: d.id }) },
+                        ...(filterValid && filter.type === "collection" && d.collections.includes(filter.id)
+                          ? [{ label: "移出当前分组", icon: "close" as const, onClick: () => void shelfCmd({ op: "assign", docs: [d.id], collection: filter.id, add: false }) }]
+                          : []),
+                        { label: "导出笔记（Markdown）…", icon: "download", onClick: () => setDialog({ kind: "export", title: `《${d.name.replace(/\.[^.]+$/, "")}》`, docs: [d.id] }) },
+                        "sep",
                         { label: "用系统程序打开", icon: "external", onClick: () => void api.original(d.id).catch(toastError) },
                         {
                           label: "允许 AI 读取这份资料",
@@ -592,6 +897,11 @@ function App() {
                 />
               ))}
               {!state.docs.length && <p className="empty-side">还没有资料。把文件拖进窗口，或点右上角的 ＋。</p>}
+              {state.docs.length > 0 && !shelfDocs.length && (
+                <p className="empty-side">
+                  {filter.type === "tag" ? "没有带这个标签的资料。" : "这个分组还是空的。把资料拖到左侧分组名上，或在资料的 … 菜单里选“分组与标签”。"}
+                </p>
+              )}
             </div>
             {docMeta && (
               <>
@@ -601,6 +911,22 @@ function App() {
                   </button>
                   <button aria-pressed={sideTab === "exps"} onClick={() => setSideTab("exps")}>
                     解释 {docExps.length || ""}
+                  </button>
+                  <span className="grow" />
+                  <button
+                    className="icon-btn"
+                    title={sideTab === "notes" ? "搜索、按颜色筛选批注" : "搜索解释"}
+                    onClick={() => setPalette({ q: "", kind: sideTab === "notes" ? "note" : "explanation" })}
+                  >
+                    <Icon name="search" size={14} />
+                  </button>
+                  <button
+                    className="icon-btn"
+                    title="导出本资料的笔记（Markdown）"
+                    disabled={!docNotes.length && !docExps.length}
+                    onClick={() => setDialog({ kind: "export", title: `《${docMeta.name.replace(/\.[^.]+$/, "")}》`, docs: [docMeta.id] })}
+                  >
+                    <Icon name="download" size={14} />
                   </button>
                 </div>
                 <div className="side-list">
@@ -625,7 +951,7 @@ function App() {
                             });
                           }}
                         >
-                          <q>{n.anchor.quote}</q>
+                          <q>{n.anchor.region ? `［第 ${n.anchor.region.page + 1} 页框选］${/^（第 \d+ 页框选区域/.test(n.anchor.quote) ? "" : n.anchor.quote}` : n.anchor.quote}</q>
                           {n.note && <p>{n.note}</p>}
                         </button>
                       ))
@@ -687,6 +1013,14 @@ function App() {
               onStatus={setReaderStatus}
               outlineOpen={outlineOpen}
               setOutlineOpen={setOutlineOpen}
+              framing={framing}
+              setFraming={setFraming}
+              regionActive={!!sel?.target.anchor.region}
+              onRegion={(target, box) => {
+                getSelection()?.removeAllRanges();
+                const below = box.top < 110;
+                setSel({ target, x: (box.left + box.right) / 2, y: below ? box.bottom + 10 : box.top - 10, below });
+              }}
             />
           ) : (
             <TextDoc
@@ -702,10 +1036,7 @@ function App() {
               setPrefs={setPrefsState}
               onOverview={(b) => void showOverview(b)}
               onOpenExp={openExp}
-              onScroll={() => {
-                scrolls.current["doc:" + doc.id] = textScroll.current?.scrollTop ?? 0;
-                saveSession();
-              }}
+              onScroll={() => recordText(doc)}
             />
           )}
         </main>
@@ -812,6 +1143,12 @@ function App() {
               </button>
             </>
           )}
+          {sel.target.anchor.region && (
+            <button title="手动录入框内的文字或公式（LaTeX），用文字解释，不发送截图" onClick={() => (setSel(null), setDialog({ kind: "typed", target: sel.target }))}>
+              <Icon name="text" size={15} />
+              录入
+            </button>
+          )}
           <span className="div" />
           <button
             title="复制"
@@ -849,12 +1186,65 @@ function App() {
       )}
       {palette !== null && (
         <Palette
-          initial={palette}
+          initial={palette.q}
+          initialKind={palette.kind}
           close={() => setPalette(null)}
           commands={commands}
           docId={doc?.id}
           docName={doc?.name}
-          onHit={(h: SearchHit) => jump(h.doc, h.block)}
+          shelf={filterLabel ? { label: filterLabel, docs: shelfDocs.map((d) => d.id) } : undefined}
+          onHit={(h: SearchHit) => {
+            if (h.kind === "explanation" && h.id) {
+              if (h.doc !== docId) jump(h.doc, h.block);
+              openExp(h.id);
+            } else jump(h.doc, h.block);
+          }}
+        />
+      )}
+      {dialog?.kind === "name" && (
+        <NameDialog
+          title={dialog.title}
+          label={dialog.label}
+          initial={dialog.initial}
+          confirm={dialog.confirm}
+          close={() => setDialog(null)}
+          submit={async (name) => {
+            setDialog(null);
+            await dialog.submit(name);
+          }}
+        />
+      )}
+      {dialog?.kind === "shelf" && state.docs.some((d) => d.id === dialog.doc) && (
+        <ShelfDialog
+          doc={state.docs.find((d) => d.id === dialog.doc)!}
+          collections={state.collections}
+          allTags={allTags}
+          close={() => setDialog(null)}
+          create={async (name) => {
+            const id = await shelfCmd({ op: "create", name, parent: null });
+            return typeof id === "string" ? id : undefined;
+          }}
+          save={async (collections, tags) => {
+            setDialog(null);
+            await shelfCmd({ op: "shelve", doc: dialog.doc, collections, tags });
+          }}
+        />
+      )}
+      {dialog?.kind === "export" && (
+        <ExportNotesDialog title={dialog.title} count={dialog.docs.length} close={() => setDialog(null)} run={(o) => void exportNotes(dialog.docs, o)} />
+      )}
+      {dialog?.kind === "typed" && (
+        <TypedRegion
+          target={dialog.target}
+          close={() => setDialog(null)}
+          explain={(t) => {
+            setDialog(null);
+            void run(t);
+          }}
+          annotate={(t) => {
+            setDialog(null);
+            void annotate(t, "yellow", true);
+          }}
         />
       )}
       {settingsTab && (
@@ -880,21 +1270,81 @@ function App() {
   );
 }
 
-function DocRow({ d, active, open, menu }: { d: DocMeta; active: boolean; open: () => void; menu: (el: Element) => void }) {
+type RowDrag = {
+  dragging: boolean;
+  marker?: "before" | "after";
+  start: () => void;
+  over: (after: boolean) => void;
+  drop: (after: boolean) => void;
+  end: () => void;
+  move: (delta: number) => void;
+};
+const DOC_MIME = "application/x-subaudi-doc";
+function readingNote(d: DocMeta) {
+  const p = getPosition(d.id);
+  if (!p) return "";
+  if (d.format === "pdf" && p.page && d.pages) return p.page > 1 || (p.fraction ?? 0) > 0.05 ? `读到 ${Math.min(p.page, d.pages)}/${d.pages} 页` : "";
+  const pct = Math.round((p.progress ?? 0) * 100);
+  return pct >= 1 ? `读到 ${Math.min(pct, 100)}%` : "";
+}
+function DocRow({ d, active, open, menu, drag }: { d: DocMeta; active: boolean; open: () => void; menu: (el: Element) => void; drag: RowDrag }) {
+  const half = (e: React.DragEvent<HTMLElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return e.clientY > r.top + r.height / 2;
+  };
+  useSyncExternalStore(subscribePositions, positionsVersion);
+  const reading = readingNote(d);
+  const details = [
+    reading || (d.pages ? d.pages + " 页" : ""),
+    d.reference ? "参考资料" : "",
+    !d.cloud ? "仅本地" : "",
+    d.tags.length ? d.tags.slice(0, 3).map((t) => "#" + t).join(" ") : "",
+  ].filter(Boolean);
   return (
-    <div className={"doc-row" + (active ? " active" : "")} role="button" tabIndex={0} onClick={open} onKeyDown={(e) => e.key === "Enter" && open()} onContextMenu={(e) => (e.preventDefault(), menu(e.currentTarget))}>
+    <div
+      className={"doc-row" + (active ? " active" : "") + (drag.dragging ? " dragging" : "") + (drag.marker ? " drop-" + drag.marker : "")}
+      role="button"
+      tabIndex={0}
+      title="拖动可调整顺序（也可按 Alt+↑/↓）"
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.setData(DOC_MIME, d.id);
+        e.dataTransfer.effectAllowed = "move";
+        drag.start();
+      }}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes(DOC_MIME)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        drag.over(half(e));
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.types.includes(DOC_MIME)) return;
+        e.preventDefault();
+        drag.drop(half(e));
+      }}
+      onDragEnd={drag.end}
+      onClick={open}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") open();
+        else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+          e.preventDefault();
+          drag.move(e.key === "ArrowUp" ? -1 : 1);
+          const el = e.currentTarget;
+          requestAnimationFrame(() => el.focus());
+        }
+      }}
+      onContextMenu={(e) => (e.preventDefault(), menu(e.currentTarget))}
+    >
       <span className={"fmt " + d.format}>{fmtLabel(d.format)}</span>
       <span className="name" title={d.name}>
         {d.name.replace(/\.[^.]+$/, "")}
-        {(d.reference || !d.cloud || d.pages) && (
-          <small>
-            {[d.pages ? d.pages + " 页" : "", d.reference ? "参考资料" : "", !d.cloud ? "仅本地" : ""].filter(Boolean).join("，")}
-          </small>
-        )}
+        {details.length > 0 && <small>{details.join("，")}</small>}
       </span>
       <button
         className="icon-btn row-menu"
         aria-label="资料操作"
+        draggable={false}
         onClick={(e) => {
           e.stopPropagation();
           menu(e.currentTarget);
@@ -924,7 +1374,10 @@ function NoteEditor({
     <Scrim onClose={close} label="批注">
       <div className="dialog">
         <h2>{exists ? "编辑批注" : "添加批注"}</h2>
-        <blockquote style={{ ["--hl" as any]: highlightColors[value.color] }}>{note.anchor.quote}</blockquote>
+        {note.anchor.region && <RegionImage id={note.anchor.region.image} alt={`第 ${note.anchor.region.page + 1} 页框选区域`} />}
+        {!(note.anchor.region && /^（第 \d+ 页框选区域/.test(note.anchor.quote)) && (
+          <blockquote style={{ ["--hl" as any]: highlightColors[value.color] }}>{note.anchor.quote}</blockquote>
+        )}
         <div className="color-pick" role="group" aria-label="高亮颜色">
           {COLORS.map((c) => (
             <button key={c} aria-label={COLOR_NAME[c] + "色"} aria-pressed={value.color === c} style={{ ["--c" as any]: highlightColors[c] }} onClick={() => setValue({ ...value, color: c })} />
@@ -952,6 +1405,46 @@ function NoteEditor({
           </button>
           <button className="btn primary" onClick={() => save(value)}>
             保存
+          </button>
+        </div>
+      </div>
+    </Scrim>
+  );
+}
+
+/** The reader types what is inside a framed region (text or LaTeX) so it can be explained as text. */
+function TypedRegion({ target, close, explain, annotate }: { target: Target; close: () => void; explain: (t: Target) => void; annotate: (t: Target) => void }) {
+  const region = target.anchor.region!;
+  const [text, setText] = useState(/^（第 \d+ 页框选区域/.test(target.anchor.quote) ? "" : target.anchor.quote);
+  const typed = (): Target => {
+    const quote = Array.from(text.trim()).slice(0, 6000).join("");
+    return { ...target, anchor: { ...target.anchor, quote, start: 0, end: Array.from(quote).length, region: { ...region, typed: true } } };
+  };
+  return (
+    <Scrim onClose={close} label="录入框选内容">
+      <div className="dialog">
+        <h2>录入框选内容</h2>
+        <RegionImage id={region.image} alt={`第 ${region.page + 1} 页框选区域`} />
+        <label className="field">
+          <span>框内的文字或公式</span>
+          <textarea
+            autoFocus
+            value={text}
+            placeholder={"例如：\\int_a^b f(x)\\,dx = F(b) - F(a)"}
+            onChange={(e) => setText(e.target.value)}
+            style={{ minHeight: 110, fontFamily: "var(--mono, monospace)" }}
+          />
+          <small>公式可以用 LaTeX 写。解释时只发送你录入的文字和这一页的原文，不发送截图。</small>
+        </label>
+        <div className="actions">
+          <button className="btn" onClick={close}>
+            取消
+          </button>
+          <button className="btn" disabled={!text.trim()} onClick={() => annotate(typed())}>
+            存为批注
+          </button>
+          <button className="btn primary" disabled={!text.trim()} onClick={() => explain(typed())}>
+            解释
           </button>
         </div>
       </div>

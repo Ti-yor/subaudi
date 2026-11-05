@@ -20,6 +20,7 @@ const paths = {
   chevronL: "M15 6l-6 6 6 6",
   chevronR: "M9 6l6 6-6 6",
   chevronD: "M6 9l6 6 6-6",
+  chevronU: "M6 15l6-6 6 6",
   back: "M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3",
   zoomIn: "M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14zM16 16l4 4M8 11h6M11 8v6",
   zoomOut: "M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14zM16 16l4 4M8 11h6",
@@ -41,6 +42,7 @@ const paths = {
   undo: "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-2",
   stop: "M7 7h10v10H7z",
   layers: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
+  frame: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 9h6v6H9z",
 } as const;
 export type IconName = keyof typeof paths;
 export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {

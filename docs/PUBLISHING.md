@@ -144,35 +144,35 @@ EXE 不进仓库，作为 Release 附件发布。
 git status                    # 打包会更新 third-party/，一并提交
 git add -A
 npm run check:publish
-git commit -m "Release 0.2.0"
-git tag -a v0.2.0 -m "Subaudi 0.2.0"
+git commit -m "Release 0.3.0"
+git tag -a v0.3.0 -m "Subaudi 0.3.0"
 git push origin main --tags
 ```
 
 ### 5.3 计算校验值
 
 ```powershell
-certutil -hashfile "release\Subaudi 0.2.0.exe" SHA256
+certutil -hashfile "release\Subaudi 0.3.0.exe" SHA256
 ```
 
 ### 5.4 在 GitHub 上创建 Release
 
-1. 仓库页面 **Releases → Draft a new release**，**Choose a tag** 选 `v0.2.0`。
-2. 标题：`Subaudi 0.2.0`。正文可以直接用 `docs/CHANGELOG-0.2.0.md` 的内容，末尾附上：
+1. 仓库页面 **Releases → Draft a new release**，**Choose a tag** 选 `v0.3.0`。
+2. 标题：`Subaudi 0.3.0`。正文可以直接用 `docs/CHANGELOG-0.3.0.md` 的内容，末尾附上：
 
    ```markdown
    ## 下载
-   - `Subaudi-0.2.0.exe`：Windows 10/11 64 位便携版，双击即可运行
+   - `Subaudi-0.3.0.exe`：Windows 10/11 64 位便携版，双击即可运行
    - SHA256：`（粘贴第 5.3 步的结果）`
    - 暂未签名：Windows 提示“已保护你的电脑”时，点“更多信息 → 仍要运行”
 
    ## 源码与许可证
-   - 本版本源码：标签 [v0.2.0](../../tree/v0.2.0)（AGPL-3.0-or-later）
-   - 第三方组件与许可证：[third-party/THIRD-PARTY.md](../../blob/v0.2.0/third-party/THIRD-PARTY.md)
-   - 内置 Anki 内核的对应源码：[third-party/anki-source-29bb700b.tar.gz](../../blob/v0.2.0/third-party/anki-source-29bb700b.tar.gz)
+   - 本版本源码：标签 [v0.3.0](../../tree/v0.3.0)（AGPL-3.0-or-later）
+   - 第三方组件与许可证：[third-party/THIRD-PARTY.md](../../blob/v0.3.0/third-party/THIRD-PARTY.md)
+   - 内置 Anki 内核的对应源码：[third-party/anki-source-29bb700b.tar.gz](../../blob/v0.3.0/third-party/anki-source-29bb700b.tar.gz)
    ```
 
-3. 把 `release\Subaudi 0.2.0.exe` 拖进附件区，建议重命名为不含空格的 `Subaudi-0.2.0.exe`（与 README 中的文件名一致）。
+3. 把 `release\Subaudi 0.3.0.exe` 拖进附件区，建议重命名为不含空格的 `Subaudi-0.3.0.exe`（与 README 中的文件名一致）。
 4. 点 **Publish release**。
 
 ### 5.5 许可证义务（每次发版都要满足）

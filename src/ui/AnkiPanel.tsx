@@ -214,9 +214,9 @@ export function AnkiPanel({
       } else if (e.code === "Space" && tab === "review" && answer) {
         e.preventDefault();
         void rate(3);
-      } else if (tab === "browse" && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      } else if (tab === "browse" && ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(e.key)) {
         e.preventDefault();
-        void step(e.key === "ArrowDown" ? 1 : -1);
+        void step(e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : -1);
       } else if (tab === "browse" && e.code === "Space" && rows.length) {
         e.preventDefault();
         setAnswer((v) => !v); // flip 正面 / 问答同屏 while skimming

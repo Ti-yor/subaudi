@@ -16,6 +16,8 @@ export class DeepSeek {
     input: unknown,
     signal: AbortSignal,
     onUsage: (v: unknown) => void,
+    /** PNG/JPEG snapshots sent with the request (base64, no data: prefix). Needs a vision-capable model. */
+    images: { mime: string; data: string }[] = [],
   ) {
     const base = this.config.baseUrl.replace(/\/+$/, "");
     const anthropic = this.config.protocol === "anthropic";
@@ -32,7 +34,17 @@ export class DeepSeek {
       ? {
           model: this.model,
           system: system + "\nReturn only a JSON object.",
-          messages: [{ role: "user", content: JSON.stringify(input) }],
+          messages: [
+            {
+              role: "user",
+              content: images.length
+                ? [
+                    ...images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.mime, data: i.data } })),
+                    { type: "text", text: JSON.stringify(input) },
+                  ]
+                : JSON.stringify(input),
+            },
+          ],
           max_tokens: 4096,
         }
       : {
@@ -42,7 +54,15 @@ export class DeepSeek {
               role: "system",
               content: system + "\nReturn only a JSON object.",
             },
-            { role: "user", content: JSON.stringify(input) },
+            {
+              role: "user",
+              content: images.length
+                ? [
+                    { type: "text", text: JSON.stringify(input) },
+                    ...images.map((i) => ({ type: "image_url", image_url: { url: `data:${i.mime};base64,${i.data}` } })),
+                  ]
+                : JSON.stringify(input),
+            },
           ],
           ...(this.config.jsonMode
             ? { response_format: { type: "json_object" } }

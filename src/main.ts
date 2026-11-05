@@ -16,7 +16,9 @@ import {
   copyFileSync,
   statSync,
   unlinkSync,
+  readdirSync,
 } from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
 import { Store } from "./storage/store";
@@ -33,7 +35,13 @@ import {
   Draft,
   Diagnosis,
   Annotation,
+  Collection,
   type AnnotationType,
+  type CollectionType,
+  type NotesExportOptions,
+  type NotesExportResult,
+  type SearchHit,
+  type Shelf,
   type SettingsType,
   type Doc,
   type DocMeta,
@@ -50,6 +58,8 @@ import { SearXNG } from "./providers/search";
 import { DeepSeek } from "./providers/deepseek";
 import { ModelJsonError } from "./providers/model-json";
 import { annotatedPdf } from "./core/pdf-export";
+import { notesMarkdown, safeFileName } from "./core/notes-export";
+import { cleanTags, referenceScope, subtree, wouldCycle } from "./core/library";
 import { AnkiRequest } from "./anki-contracts";
 import {
   cardBatches,
@@ -77,6 +87,7 @@ const defaults: SettingsType = {
   budget: 2_000_000,
   searx: "",
   cloud: false,
+  vision: false,
 };
 const THEMES: Record<Theme, { bg: string; fg: string }> = {
   light: { bg: "#f6f5f2", fg: "#2b2a27" },
@@ -141,8 +152,9 @@ function usageSummary(cfg = settings()): UsageSummary {
   };
 }
 /** Records a reservation and returns a function that settles it with real usage. */
-function reserve(stageName: string, system: string, payload: unknown, cfg: SettingsType) {
-  const estimated = estimateTokens(system + JSON.stringify(payload)) + 2048;
+function reserve(stageName: string, system: string, payload: unknown, cfg: SettingsType, images = 0) {
+  // Providers bill an image by its pixel size; ~1,600 tokens covers a 1,400 px snapshot on the common ones.
+  const estimated = estimateTokens(system + JSON.stringify(payload)) + 2048 + images * 1600;
   if (cfg.budget > 0) {
     const { spent } = usageSummary(cfg);
     if (spent + estimated > cfg.budget)
@@ -210,14 +222,148 @@ function requireCloud(cfg: SettingsType, d?: Pick<Doc, "cloud">) {
   if (!cfg.cloud) throw Error("AI 解释已在设置中关闭。打开 设置 → AI 服务 重新启用。");
   if (d && !d.cloud) throw Error("此文档已设为“仅本地”。在文档菜单中允许 AI 解释后重试。");
 }
+const shelfOf = (id: string): Shelf => {
+  const s = store.get<Shelf>("shelf", id);
+  return { collections: s?.collections ?? [], tags: s?.tags ?? [] };
+};
 const meta = (d: Doc): DocMeta => {
   const { blocks, ...rest } = d;
   let size = 0;
   try {
     size = statSync(objectPath(d)).size;
   } catch {}
-  return { ...rest, size };
+  return { ...rest, size, ...shelfOf(d.id) };
 };
+
+/* ───────────── collections ───────────── */
+const collections = () =>
+  store.all<CollectionType>("collections").sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, "zh"));
+
+/* ───────────── framed regions ───────────── */
+const regionDir = () => path.join(root, "objects", "regions");
+const regionPath = (id: string) => {
+  if (!/^[a-f0-9]{64}$/.test(id)) throw Error("截图编号无效");
+  return path.join(regionDir(), id + ".png");
+};
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+/** Snapshots nobody refers to any more (dismissed frames, deleted notes) are removed at start-up. */
+function collectRegions() {
+  let files: string[] = [];
+  try {
+    files = readdirSync(regionDir());
+  } catch {
+    return;
+  }
+  const used = new Set<string>();
+  for (const n of store.all<AnnotationType>("annotations")) if (n.anchor?.region) used.add(n.anchor.region.image);
+  for (const e of store.all<Explanation>("explanations")) {
+    if (e.anchor?.region) used.add(e.anchor.region.image);
+    if (e.root?.region) used.add(e.root.region.image);
+  }
+  const hour = Date.now() - 3600_000;
+  for (const f of files) {
+    const id = f.replace(/\.png$/, "");
+    if (used.has(id)) continue;
+    try {
+      if (statSync(path.join(regionDir(), f)).mtimeMs < hour) unlinkSync(path.join(regionDir(), f));
+    } catch {}
+  }
+}
+/** A framed region must sit on a real page of this PDF and point at a stored snapshot. */
+function checkRegion(d: Doc, a: { block: string; region?: { page: number; rect: number[]; image: string } }) {
+  const r = a.region!;
+  if (d.format !== "pdf") throw Error("只有 PDF 支持框选区域");
+  if (d.pages !== undefined && r.page >= d.pages) throw Error("框选区域所在页不存在");
+  if (a.block !== "p" + (r.page + 1)) throw Error("框选区域与页码不匹配");
+  const [l, t, right, b] = r.rect;
+  if (right - l < 0.005 || b - t < 0.005) throw Error("框选区域太小");
+  if (!existsSync(regionPath(r.image))) throw Error("框选区域的截图已丢失，请重新框选");
+}
+
+/* ───────────── Markdown export ───────────── */
+/** Never overwrite something the reader already has: "名字.md" → "名字 (2).md". */
+function freePath(dir: string, base: string, ext: string, taken: Set<string>) {
+  for (let i = 1; ; i++) {
+    const name = base + (i > 1 ? ` (${i})` : "") + ext;
+    const full = path.join(dir, name);
+    if (!taken.has(full.toLowerCase()) && !existsSync(full)) {
+      taken.add(full.toLowerCase());
+      return full;
+    }
+  }
+}
+async function exportNotes(docs: Doc[], opts: NotesExportOptions): Promise<NotesExportResult | null> {
+  const single = docs.length === 1;
+  let dir: string, target: string | undefined;
+  if (single) {
+    const r = await dialog.showSaveDialog(win, {
+      defaultPath: safeFileName(docs[0].name) + "（笔记）.md",
+      filters: [{ name: "Markdown", extensions: ["md"] }],
+    });
+    if (r.canceled || !r.filePath) return null;
+    target = r.filePath;
+    dir = path.dirname(target);
+  } else {
+    const r = await dialog.showOpenDialog(win, {
+      title: "选择导出文件夹（可以是 Obsidian 仓库里的文件夹）",
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (r.canceled || !r.filePaths[0]) return null;
+    dir = r.filePaths[0];
+  }
+  const allNotes = store.all<AnnotationType>("annotations"),
+    allExps = store.all<Explanation>("explanations"),
+    names = new Map(collections().map((c) => [c.id, c.name]));
+  const taken = new Set<string>();
+  const result: NotesExportResult = { path: target ?? dir, files: 0, notes: 0, explanations: 0, empty: 0, warnings: [] };
+  let skipped = 0,
+    lostImages = 0;
+  for (const d of docs) {
+    const notes = opts.annotations ? allNotes.filter((n) => n?.doc === d.id) : [];
+    const exps = opts.explanations ? allExps.filter((e) => e?.root?.doc === d.id) : [];
+    if (!notes.length && !exps.length && !single) {
+      result.empty++;
+      continue;
+    }
+    const base = safeFileName(d.name);
+    // Region snapshots go next to the note in "<name>.assets/" so Obsidian shows them inline.
+    const assets = base + ".assets";
+    const image = (id: string) => {
+      try {
+        mkdirSync(path.join(dir, assets), { recursive: true });
+        copyFileSync(regionPath(id), path.join(dir, assets, id.slice(0, 16) + ".png"));
+        return encodeURI(assets + "/" + id.slice(0, 16) + ".png");
+      } catch {
+        lostImages++;
+        return null;
+      }
+    };
+    try {
+      const shelf = shelfOf(d.id);
+      const out = notesMarkdown({
+        doc: d,
+        collections: shelf.collections.map((c) => names.get(c)).filter((n): n is string => !!n),
+        tags: shelf.tags,
+        annotations: notes,
+        explanations: exps,
+        options: opts,
+        image,
+      });
+      const file = target ?? freePath(dir, base, ".md", taken);
+      writeFileSync(file, out.markdown, "utf8");
+      result.files++;
+      result.notes += out.notes;
+      result.explanations += out.explanations;
+      skipped += out.skipped;
+    } catch (e) {
+      // One document failing (disk full, a name the file system refuses) does not stop the others.
+      result.warnings.push(`《${d.name}》未能导出：${e instanceof Error ? e.message : e}`);
+    }
+  }
+  if (skipped) result.warnings.push(`${skipped} 条记录已损坏，已跳过`);
+  if (lostImages) result.warnings.push(`${lostImages} 张框选截图已丢失，笔记中保留了文字`);
+  return result;
+}
 
 /* ───────────── import ───────────── */
 function decodeText(data: Buffer) {
@@ -283,6 +429,30 @@ async function importFile(file: string, ref: boolean): Promise<Doc> {
   return doc;
 }
 const isDamage = (issue: string) => /损坏|无法读取/.test(issue);
+
+/* ───────────── library order ───────────── */
+// The reader's own arrangement of the library. Ids missing from the list (older data,
+// fresh imports before the list existed) keep their stored order after the listed ones;
+// a re-imported document inherits the place of the one it supersedes.
+function visibleDocs() {
+  const docs = store.all<Doc>("docs");
+  const superseded = new Set(docs.map((d) => d.supersedes).filter(Boolean));
+  const order = store.get<string[]>("config", "library-order") ?? [];
+  const at = new Map(order.map((id, i) => [id, i]));
+  const rank = (d: Doc) => at.get(d.id) ?? (d.supersedes ? at.get(d.supersedes) : undefined) ?? Infinity;
+  return docs
+    .filter((d) => !superseded.has(d.id))
+    .map((d, i) => ({ d, i, r: rank(d) }))
+    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .map((x) => x.d);
+}
+function appendToOrder(ids: string[]) {
+  const known = new Set(store.get<string[]>("config", "library-order") ?? []);
+  const current = visibleDocs().map((d) => d.id);
+  // Newly added documents go to the end, in the order they were imported; ones already placed stay put.
+  const fresh = ids.filter((id, i) => !known.has(id) && current.includes(id) && ids.indexOf(id) === i);
+  store.put("config", "library-order", [...current.filter((id) => !fresh.includes(id)), ...fresh]);
+}
 async function importMany(files: string[], ref: boolean) {
   const out: Doc[] = [],
     failed: string[] = [];
@@ -292,6 +462,7 @@ async function importMany(files: string[], ref: boolean) {
     } catch (e) {
       failed.push(path.basename(f) + "：" + (e instanceof Error ? e.message : e));
     }
+  if (out.length) appendToOrder(out.map((d) => d.id));
   if (failed.length && !out.length) throw Error(failed.join("\n"));
   if (failed.length) stage("部分文件未导入 · " + failed.join("；"));
   else {
@@ -318,12 +489,21 @@ async function explain(req: RequestType): Promise<Explanation> {
   if (parent && req.anchor.doc !== parent.id) throw Error("选区与上层解释不匹配");
   const blocks = parent ? explanationBlocks(parent) : doc.blocks;
   const visible = (b: Block) => (parent || doc.format === "md" ? markdownText(b.text) : b.text);
-  for (const segment of req.anchor.segments ?? [req.anchor]) {
-    const block = blocks.find((b) => b.id === segment.block);
-    if (!block) throw Error("选区所在段落不存在，请重新选取");
-    verifyAnchor(visible(block), segment);
-  }
-  const content = blocks.find((b) => b.id === req.anchor.block)!.text;
+  const region = req.anchor.region;
+  if (region) {
+    // A framed figure has no character offsets to verify; check the page and the snapshot instead.
+    if (parent) throw Error("解释内不能框选区域");
+    checkRegion(doc, req.anchor);
+  } else
+    for (const segment of req.anchor.segments ?? [req.anchor]) {
+      const block = blocks.find((b) => b.id === segment.block);
+      if (!block) throw Error("选区所在段落不存在，请重新选取");
+      verifyAnchor(visible(block), segment);
+    }
+  const content = blocks.find((b) => b.id === req.anchor.block)?.text ?? "";
+  // The snapshot goes to the model only when it can read images and the reader did not type the content.
+  const sendImage = !!region && !region.typed;
+
   const rootAnchor = parent?.root ?? req.anchor;
   const rootBlock = doc.blocks.find((b) => b.id === rootAnchor.block);
   if (!rootBlock) throw Error("原文段落不存在");
@@ -340,9 +520,17 @@ async function explain(req: RequestType): Promise<Explanation> {
       verification: "source_only",
     },
   ];
-  const library = store
-    .all<Doc>("docs")
-    .filter((d) => d.id === doc.id || (d.reference && d.cloud));
+  const allDocs = store.all<Doc>("docs");
+  // Reference material follows the document's collections (see referenceScope).
+  const scoped = new Set(
+    referenceScope(
+      doc.id,
+      allDocs.filter((d) => d.id !== doc.id && d.reference && d.cloud).map((d) => d.id),
+      shelfOf,
+      collections(),
+    ),
+  );
+  const library = allDocs.filter((d) => d.id === doc.id || scoped.has(d.id));
   for (const hit of store.search(req.anchor.quote, library.map((d) => d.id), 8)) {
     if (evidence.length >= 5) break;
     const d = library.find((x) => x.id === hit.doc),
@@ -382,7 +570,11 @@ async function explain(req: RequestType): Promise<Explanation> {
     return cached;
   }
   return flights.run(signature, async () => {
-    requireCloud(cfg, doc);
+    requireCloud(cfg, doc); // a "local only" document never sends its text, nor a snapshot of it
+    if (sendImage && !cfg.vision)
+      throw Error(
+        "当前 AI 服务未开启图片输入，无法直接解释框选的图表或公式。可在 设置 → AI 服务 → 高级 中开启“模型支持图片输入”（需所用模型支持），或者手动录入框内的文字或 LaTeX 后再解释。",
+      );
     const secret = key(cfg);
     const abort = new AbortController();
     controllers.add(abort);
@@ -392,6 +584,7 @@ async function explain(req: RequestType): Promise<Explanation> {
       jsonRepairUsed = false;
     const maxCalls = req.complex ? 5 : 3;
     const model = new DeepSeek(secret, cfg.model, cfg);
+    const image = sendImage ? readFileSync(regionPath(region!.image)).toString("base64") : null;
     const input: any = {
       task: "teach",
       language: "zh-CN",
@@ -400,7 +593,19 @@ async function explain(req: RequestType): Promise<Explanation> {
         goal: "读回原文并完成小型迁移",
         relevant_knowledge: [],
       },
-      selection: { anchor_id: req.anchor.block, text: req.anchor.quote },
+      selection: {
+        anchor_id: req.anchor.block,
+        text: req.anchor.quote,
+        ...(region
+          ? {
+              kind: "framed_region",
+              page: region.page + 1,
+              note: region.typed
+                ? "读者在 PDF 上框选了一块图表或公式区域，并手动录入了其中的内容（text 字段，可能含 LaTeX）。"
+                : "读者在 PDF 上框选了一块图表或公式区域，随附的图片就是该区域的截图；text 字段只是区域内可提取的文字，可能不完整。请以图片为准。",
+            }
+          : {}),
+      },
       explicit_question: req.question?.trim() || null,
       context: {
         root_selection: rootAnchor.quote,
@@ -413,7 +618,7 @@ async function explain(req: RequestType): Promise<Explanation> {
         extraction_issues: rootBlocks.flatMap((b) => b.issues),
       },
       evidence,
-      capabilities: { web_search: false, vision: false },
+      capabilities: { web_search: false, vision: !!image },
       limits: { max_sections: 8, max_checks: 1, max_followups: 3 },
     };
     const labels: Record<string, string> = {
@@ -428,11 +633,14 @@ async function explain(req: RequestType): Promise<Explanation> {
       const system =
         prompt("common") + "\n" + prompt(name) + (name === "teach" && parent ? "\n" + prompt("child") : "");
       const serialized = taskInput(name, payload);
-      const settle = reserve(name, system, serialized, cfg);
+      const images = image ? [{ mime: "image/png", data: image }] : [];
+      const settle = reserve(name, system, serialized, cfg, images.length);
       stage(fixingJson ? "正在修复响应格式" : (labels[name] ?? name));
       try {
-        return await model.call(system, serialized, abort.signal, settle);
+        return await model.call(system, serialized, abort.signal, settle, images);
       } catch (error) {
+        if (images.length && error instanceof Error && / 400：/.test(error.message))
+          throw Error(error.message + "。这次请求带有框选区域的截图，当前模型可能不支持图片输入，可在设置中关闭“模型支持图片输入”，或手动录入框内内容后再解释。");
         if (!(error instanceof ModelJsonError) || fixingJson || jsonRepairUsed || calls >= maxCalls)
           throw error instanceof ModelJsonError
             ? Error("模型返回的格式无法解析，请重试。")
@@ -793,6 +1001,9 @@ app.whenReady().then(async () => {
     sidecar([["anki", "subaudi-anki.exe"]], "services/anki/main.py", [ankiHome]),
   );
   app.on("before-quit", () => [parser, ocrWorker, anki].forEach((w) => w.stop()));
+  try {
+    collectRegions();
+  } catch {}
   for (const j of store.all<any>("jobs"))
     if (j.state === "generating") store.put("jobs", j.id, { ...j, state: "interrupted" });
   Menu.setApplicationMenu(null);
@@ -867,11 +1078,10 @@ app.whenReady().then(async () => {
     return call(command);
   });
   on("state", () => {
-    const docs = store.all<Doc>("docs");
-    const superseded = new Set(docs.map((d) => d.supersedes).filter(Boolean));
     return {
       annotations: store.all("annotations"),
-      docs: docs.filter((d) => !superseded.has(d.id)).map(meta),
+      collections: collections(),
+      docs: visibleDocs().map(meta),
       explanations: store.all("explanations"),
       settings: settings(),
       hasKey: existsSync(credentialFile()),
@@ -880,36 +1090,198 @@ app.whenReady().then(async () => {
     };
   });
   on("doc", (id: unknown) => getDoc(z.string().parse(id)));
-  on("find", (q: unknown, docId: unknown) => {
+  on("find", (q: unknown, raw: unknown) => {
     const query = z.string().max(200).parse(q).trim();
-    if (!query) return [];
+    const opts = z
+      .object({
+        docs: z.array(z.string().max(200)).max(20000).optional(),
+        kinds: z.array(z.enum(["text", "note", "explanation"])).max(3).optional(),
+        colors: z.array(z.enum(["yellow", "green", "blue", "pink"])).max(4).optional(),
+      })
+      .strict()
+      .parse(raw ?? {});
+    const kinds: ("text" | "note" | "explanation")[] = opts.kinds?.length ? opts.kinds : ["text", "note", "explanation"];
+    // An empty query only makes sense as a browse of notes (e.g. "every green highlight").
+    if (!query && (kinds.includes("text") || !opts.kinds?.length) && !opts.colors?.length) return [];
     const docs = store.all<Doc>("docs");
-    const scope = docId ? [z.string().parse(docId)] : docs.map((d) => d.id);
-    return store.find(query, scope, 80).map((hit) => {
-      const d = docs.find((x) => x.id === hit.doc)!;
-      const b = d.blocks.find((x) => x.id === hit.block);
-      const chars = Array.from(hit.body),
-        at = Array.from(hit.body.slice(0, Math.max(0, hit.at - 1))).length;
-      return {
-        doc: d.id,
-        name: d.name,
-        block: hit.block,
-        locator: b?.locator ?? "",
-        page: b?.page,
-        snippet: chars.slice(Math.max(0, at - 40), at + 120).join(""),
-        at: Math.min(at, 40),
-      };
-    });
+    const byId = new Map(docs.map((d) => [d.id, d]));
+    const scope = opts.docs ?? docs.map((d) => d.id);
+    const window = (body: string, at: number) => {
+      const chars = Array.from(body),
+        i = at > 0 ? Array.from(body.slice(0, at - 1)).length : 0;
+      return { snippet: chars.slice(Math.max(0, i - 40), i + 120).join(""), at: at > 0 ? Math.min(i, 40) : -1 };
+    };
+    const out: SearchHit[] = [];
+    if (query && kinds.includes("text"))
+      for (const hit of store.find(query, scope, 80)) {
+        const d = byId.get(hit.doc);
+        if (!d) continue;
+        const b = d.blocks.find((x) => x.id === hit.block);
+        out.push({ kind: "text", doc: d.id, name: d.name, block: hit.block, locator: b?.locator ?? "", page: b?.page, ...window(hit.body, hit.at) });
+      }
+    const noteKinds = (kinds as readonly string[]).filter((k): k is "note" | "explanation" => k !== "text");
+    for (const row of store.findNotes(query, { docs: scope, kinds: noteKinds, colors: opts.colors }, 60)) {
+      const d = byId.get(row.doc);
+      if (!d) continue;
+      if (row.kind === "note") {
+        const n = store.get<AnnotationType>("annotations", row.id);
+        if (!n) continue;
+        const b = d.blocks.find((x) => x.id === n.anchor.block);
+        out.push({
+          kind: "note",
+          id: n.id,
+          color: n.color,
+          doc: d.id,
+          name: d.name,
+          block: n.anchor.block,
+          locator: b?.locator ?? (n.anchor.region ? `第 ${n.anchor.region.page + 1} 页` : ""),
+          page: b?.page ?? n.anchor.region?.page,
+          ...window(row.body, row.at),
+        });
+      } else {
+        const e = store.get<Explanation>("explanations", row.id);
+        if (!e) continue;
+        const b = d.blocks.find((x) => x.id === e.root.block);
+        out.push({
+          kind: "explanation",
+          id: e.id,
+          title: e.draft.title,
+          doc: d.id,
+          name: d.name,
+          block: e.root.block,
+          locator: b?.locator ?? "",
+          page: b?.page,
+          ...window(row.body, row.at),
+        });
+      }
+    }
+    return out;
+  });
+  on("collections", (raw: unknown) => {
+    const name = Collection.shape.name;
+    const cmd = z
+      .discriminatedUnion("op", [
+        z.object({ op: z.literal("create"), name, parent: z.string().nullable().optional() }).strict(),
+        z.object({ op: z.literal("rename"), id: z.string(), name }).strict(),
+        z.object({ op: z.literal("delete"), id: z.string() }).strict(),
+        z.object({ op: z.literal("move"), id: z.string(), delta: z.union([z.literal(-1), z.literal(1)]) }).strict(),
+        z.object({ op: z.literal("assign"), docs: z.array(z.string()).max(5000), collection: z.string(), add: z.boolean() }).strict(),
+        z
+          .object({
+            op: z.literal("shelve"),
+            doc: z.string(),
+            collections: z.array(z.string()).max(200),
+            tags: z.array(z.string().max(200)).max(100),
+          })
+          .strict(),
+      ])
+      .parse(raw);
+    const all = collections();
+    const get = (id: string) => {
+      const c = all.find((x) => x.id === id);
+      if (!c) throw Error("分组不存在");
+      return c;
+    };
+    const putShelf = (doc: string, next: Shelf) => {
+      if (!next.collections.length && !next.tags.length) store.remove("shelf", doc);
+      else store.put("shelf", doc, next);
+    };
+    switch (cmd.op) {
+      case "create": {
+        const parent = cmd.parent ? get(cmd.parent).id : null;
+        if (all.some((c) => c.parent === parent && c.name === cmd.name)) throw Error(`已有名为“${cmd.name}”的分组`);
+        const id = randomUUID();
+        store.put("collections", id, { id, name: cmd.name, parent, order: Math.max(0, ...all.map((c) => c.order)) + 1 });
+        return id;
+      }
+      case "rename": {
+        const c = get(cmd.id);
+        if (all.some((x) => x.id !== c.id && x.parent === c.parent && x.name === cmd.name)) throw Error(`已有名为“${cmd.name}”的分组`);
+        store.put("collections", c.id, { ...c, name: cmd.name });
+        return;
+      }
+      case "delete": {
+        // The collection and its sub-collections go; the documents in them stay in the library.
+        const gone = subtree(get(cmd.id).id, all);
+        store.db.exec("BEGIN IMMEDIATE");
+        try {
+          for (const id of gone) store.remove("collections", id);
+          for (const d of store.all<Doc>("docs")) {
+            const s = shelfOf(d.id);
+            if (s.collections.some((c) => gone.has(c))) putShelf(d.id, { ...s, collections: s.collections.filter((c) => !gone.has(c)) });
+          }
+          store.db.exec("COMMIT");
+        } catch (e) {
+          store.db.exec("ROLLBACK");
+          throw e;
+        }
+        return;
+      }
+      case "move": {
+        const c = get(cmd.id);
+        const siblings = all.filter((x) => x.parent === c.parent);
+        const i = siblings.findIndex((x) => x.id === c.id),
+          j = i + cmd.delta;
+        if (j < 0 || j >= siblings.length) return;
+        [siblings[i], siblings[j]] = [siblings[j], siblings[i]];
+        siblings.forEach((x, k) => x.order !== k && store.put("collections", x.id, { ...x, order: k }));
+        return;
+      }
+      case "assign": {
+        const c = get(cmd.collection);
+        for (const id of cmd.docs) {
+          getDoc(id);
+          const s = shelfOf(id);
+          const has = s.collections.includes(c.id);
+          if (cmd.add === has) continue;
+          putShelf(id, { ...s, collections: cmd.add ? [...s.collections, c.id] : s.collections.filter((x) => x !== c.id) });
+        }
+        return;
+      }
+      case "shelve": {
+        getDoc(cmd.doc);
+        const known = new Set(all.map((c) => c.id));
+        putShelf(cmd.doc, { collections: [...new Set(cmd.collections.filter((c) => known.has(c)))], tags: cleanTags(cmd.tags) });
+        return;
+      }
+    }
+  });
+  on("export-notes", async (rawDocs: unknown, rawOpts: unknown) => {
+    const ids = z.array(z.string()).min(1).max(5000).parse(rawDocs);
+    const opts: NotesExportOptions = z
+      .object({ annotations: z.boolean(), explanations: z.boolean(), detail: z.enum(["brief", "full"]) })
+      .strict()
+      .parse(rawOpts);
+    if (!opts.annotations && !opts.explanations) throw Error("请至少选择批注或解释中的一项");
+    return exportNotes(ids.map(getDoc), opts);
+  });
+  on("save-region", (did: unknown, raw: unknown) => {
+    const d = getDoc(z.string().parse(did));
+    if (d.format !== "pdf") throw Error("只有 PDF 支持框选区域");
+    const bytes = Buffer.from(z.instanceof(Uint8Array).parse(raw));
+    if (bytes.length < 64 || bytes.length > 12 * 1024 * 1024 || !bytes.subarray(0, 8).equals(PNG))
+      throw Error("框选区域的截图无效");
+    const id = hash(bytes);
+    mkdirSync(regionDir(), { recursive: true });
+    if (!existsSync(regionPath(id))) writeFileSync(regionPath(id), bytes);
+    return id;
+  });
+  on("region-image", (id: unknown) => {
+    const file = regionPath(z.string().parse(id));
+    if (!existsSync(file)) throw Error("截图已丢失");
+    return "data:image/png;base64," + readFileSync(file).toString("base64");
   });
   on("annotate", (value: unknown) => {
     const note = Annotation.parse(value),
       d = getDoc(note.doc);
     if (note.anchor.doc !== d.id) throw Error("批注来源不匹配");
-    for (const segment of note.anchor.segments ?? [note.anchor]) {
-      const b = d.blocks.find((b) => b.id === segment.block);
-      if (!b) throw Error("批注原文不存在");
-      verifyAnchor(d.format === "md" ? markdownText(b.text) : b.text, segment);
-    }
+    if (note.anchor.region) checkRegion(d, note.anchor);
+    else
+      for (const segment of note.anchor.segments ?? [note.anchor]) {
+        const b = d.blocks.find((b) => b.id === segment.block);
+        if (!b) throw Error("批注原文不存在");
+        verifyAnchor(d.format === "md" ? markdownText(b.text) : b.text, segment);
+      }
     const existing = store.get<AnnotationType>("annotations", note.id);
     if (existing && existing.doc !== note.doc) throw Error("不能移动其他文档的批注");
     store.put("annotations", note.id, note);
@@ -936,9 +1308,11 @@ app.whenReady().then(async () => {
     store.db.exec("BEGIN IMMEDIATE");
     try {
       for (const eid of remove) store.remove("explanations", eid);
-      if (k === "docs")
+      if (k === "docs") {
         for (const n of store.all<AnnotationType>("annotations"))
           if (n.doc === id) store.remove("annotations", n.id);
+        store.remove("shelf", id);
+      }
       store.remove(k, id);
       store.db.exec("COMMIT");
     } catch (e) {
@@ -950,6 +1324,14 @@ app.whenReady().then(async () => {
       try {
         unlinkSync(objectPath(doc));
       } catch {}
+  });
+  on("reorder", (value: unknown) => {
+    const wanted = z.array(z.string().max(200)).max(20000).parse(value);
+    const ids = new Set(visibleDocs().map((d) => d.id));
+    const order = wanted.filter((id, i) => ids.has(id) && wanted.indexOf(id) === i);
+    // Anything the renderer did not mention keeps its place at the end rather than vanishing.
+    for (const id of ids) if (!order.includes(id)) order.push(id);
+    store.put("config", "library-order", order);
   });
   on("save-pdf", async (value: unknown) => {
     const d = getDoc(z.string().parse(value));
@@ -1197,6 +1579,8 @@ app.whenReady().then(async () => {
         documents: z.array(z.unknown()).max(5000),
         explanations: z.array(z.unknown()).max(100000).default([]),
         annotations: z.array(z.unknown()).max(1000000).optional(),
+        collections: z.array(z.unknown()).max(10000).optional(),
+        shelves: z.array(z.unknown()).max(20000).optional(),
       })
       .parse(JSON.parse(readFileSync(chosen.filePaths[0], "utf8")));
     const each = <T,>(items: unknown[], check: (v: unknown) => T) => {
@@ -1219,6 +1603,10 @@ app.whenReady().then(async () => {
       return { ...e, draft: recovered.draft };
     });
     const [annotations, badNotes] = each(exported.annotations ?? [], (v) => Annotation.parse(v));
+    const [groups] = each(exported.collections ?? [], (v) => Collection.parse(v));
+    const [shelves] = each(exported.shelves ?? [], (v) =>
+      z.object({ doc: z.string(), collections: z.array(z.string()).max(200), tags: z.array(z.string()).max(100) }).parse(v),
+    );
     for (const d of documents) {
       if (store.get("docs", d.id)) continue;
       const has = existsSync(objectPath(d));
@@ -1233,6 +1621,21 @@ app.whenReady().then(async () => {
     for (const note of annotations)
       if (!store.get("annotations", note.id) && store.get("docs", note.doc))
         store.put("annotations", note.id, note);
+    // Collections merge by id; a parent that did not come along makes the collection top-level.
+    for (const c of groups) if (!store.get("collections", c.id)) store.put("collections", c.id, c);
+    const known = collections();
+    for (const c of known)
+      if (c.parent && (!known.some((x) => x.id === c.parent) || wouldCycle(c.id, c.parent, known.filter((x) => x.id !== c.id))))
+        store.put("collections", c.id, { ...c, parent: null });
+    const ids = new Set(collections().map((c) => c.id));
+    for (const sh of shelves) {
+      if (!store.get("docs", sh.doc)) continue;
+      const mine = shelfOf(sh.doc);
+      store.put("shelf", sh.doc, {
+        collections: [...new Set([...mine.collections, ...sh.collections.filter((c) => ids.has(c))])],
+        tags: cleanTags([...mine.tags, ...sh.tags]),
+      });
+    }
     const skipped = [
       badDocs && `${badDocs} 份资料`,
       badExplanations && `${badExplanations} 条解释`,
@@ -1259,6 +1662,11 @@ app.whenReady().then(async () => {
         explanations: store.all("explanations"),
         usage: store.all("usage"),
         annotations: store.all("annotations"),
+        collections: store.all("collections"),
+        shelves: store.db
+          .prepare("SELECT id,value FROM records WHERE kind='shelf'")
+          .all()
+          .map((r) => ({ doc: String(r.id), ...JSON.parse(String(r.value)) })),
         session: store.get("session", "current"),
       }),
     );

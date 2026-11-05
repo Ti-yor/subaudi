@@ -221,6 +221,13 @@ export function SettingsDialog({
                         <small>如果服务返回 400 错误，尝试关闭。</small>
                       </span>
                     </label>
+                    <label className="check">
+                      <input type="checkbox" checked={s.vision} onChange={(e) => set({ ...s, vision: e.target.checked })} />
+                      <span>
+                        模型支持图片输入
+                        <small>开启后，在 PDF 上框选的图表或公式会以截图发送给模型解释。只有支持看图的模型才能开启（如 GPT-4o、Claude、Qwen-VL）；DeepSeek 的文字模型不支持。“仅本地”的资料不会发送截图。</small>
+                      </span>
+                    </label>
                     <label className="field">
                       <span>联网检索（SearXNG）</span>
                       <input

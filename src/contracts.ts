@@ -92,6 +92,21 @@ export const Segment = z
     coordinateSpace: z.literal("page-normalized-unrotated-top-left").optional(),
   })
   .strict();
+const unit = z.number().min(0).max(1);
+/** A rectangle drawn on a PDF page (figure, formula, table) instead of a text selection. */
+export const Region = z
+  .object({
+    /** 0-based page index. */
+    page: z.number().int().nonnegative(),
+    /** left, top, right, bottom in "page-normalized-unrotated-top-left" space. */
+    rect: z.tuple([unit, unit, unit, unit]),
+    /** sha256 of the PNG snapshot kept in objects/regions/. */
+    image: z.string().regex(/^[a-f0-9]{64}$/),
+    /** The reader typed the content (e.g. LaTeX) into the quote; the snapshot is not sent to AI. */
+    typed: z.boolean().optional(),
+  })
+  .strict();
+export type RegionType = z.infer<typeof Region>;
 export const Anchor = z
   .object({
     doc: id,
@@ -100,6 +115,7 @@ export const Anchor = z
     end: z.number().int().nonnegative(),
     quote: z.string().min(1).max(6000),
     segments: z.array(Segment).min(1).max(20).optional(),
+    region: Region.optional(),
   })
   .strict();
 export type AnchorType = z.infer<typeof Anchor>;
@@ -172,6 +188,8 @@ export const Settings = z
     budget: z.number().int().min(0).max(1_000_000_000),
     searx: z.union([z.literal(""), z.string().url()]),
     cloud: z.boolean(),
+    /** The model accepts image input; needed to explain a framed figure or formula from its snapshot. */
+    vision: z.boolean().default(false),
   })
   .strict();
 export type SettingsType = z.infer<typeof Settings>;
@@ -206,7 +224,34 @@ export type LocalProgress = {
   started: number;
   updated: number;
 };
-export type DocMeta = Omit<Doc, "blocks"> & { size: number };
+/** A shelf in the library ("课程/书架"). A document can sit in several. */
+export const Collection = z
+  .object({
+    id,
+    name: z.string().trim().min(1).max(80),
+    parent: id.nullable(),
+    order: z.number(),
+  })
+  .strict();
+export type CollectionType = z.infer<typeof Collection>;
+/** Where the reader filed a document: its collections and free-form tags. */
+export type Shelf = { collections: string[]; tags: string[] };
+export type DocMeta = Omit<Doc, "blocks"> & { size: number } & Shelf;
+export type NotesExportOptions = {
+  annotations: boolean;
+  explanations: boolean;
+  /** "brief": title + summary; "full": every section, the way back to the source and the sources. */
+  detail: "brief" | "full";
+};
+export type NotesExportResult = {
+  path: string;
+  files: number;
+  notes: number;
+  explanations: number;
+  /** Documents without any annotation or explanation (no file written). */
+  empty: number;
+  warnings: string[];
+};
 export type UsageSummary = {
   month: string;
   spent: number;
@@ -214,18 +259,42 @@ export type UsageSummary = {
   calls: number;
   recent: { stage: string; tokens: number; at: string; model?: string; exact: boolean }[];
 };
+export type HitKind = "text" | "note" | "explanation";
 export type SearchHit = {
+  kind: HitKind;
   doc: string;
   name: string;
   block: string;
   locator: string;
   page?: number;
   snippet: string;
+  /** Code-point offset of the match inside the snippet (-1: no literal match, e.g. a filtered list). */
   at: number;
+  /** Annotation or explanation id. */
+  id?: string;
+  color?: AnnotationType["color"];
+  /** Explanation title. */
+  title?: string;
+};
+export type FindOptions = {
+  /** Restrict to these documents; omitted = whole library. */
+  docs?: string[];
+  /** Omitted = all kinds. */
+  kinds?: HitKind[];
+  /** Annotation colours; omitted = any. */
+  colors?: AnnotationType["color"][];
 };
 export type Theme = "light" | "sepia" | "dark";
+export type CollectionCommand =
+  | { op: "create"; name: string; parent?: string | null }
+  | { op: "rename"; id: string; name: string }
+  | { op: "delete"; id: string }
+  | { op: "move"; id: string; delta: -1 | 1 }
+  | { op: "assign"; docs: string[]; collection: string; add: boolean }
+  | { op: "shelve"; doc: string; collections: string[]; tags: string[] };
 export type State = {
   annotations: AnnotationType[];
+  collections: CollectionType[];
   docs: DocMeta[];
   explanations: Explanation[];
   settings: SettingsType;
@@ -245,7 +314,16 @@ export interface API {
   overview(doc: string, block: string): Promise<OverviewType>;
   state(): Promise<State>;
   doc(id: string): Promise<Doc>;
-  find(query: string, doc?: string): Promise<SearchHit[]>;
+  /** Literal search over source text, annotations and explanations. An empty query lists notes/explanations. */
+  find(query: string, options?: FindOptions): Promise<SearchHit[]>;
+  /** Collections (课程/书架) and per-document collections and tags. `create` returns the new id. */
+  collections(command: CollectionCommand): Promise<string | void>;
+  /** Writes annotations and explanations as Markdown: one document → a file, several → a folder. */
+  exportNotes(docs: string[], options: NotesExportOptions): Promise<NotesExportResult | null>;
+  /** Stores the PNG snapshot of a framed PDF region; returns its id. */
+  saveRegion(doc: string, png: Uint8Array): Promise<string>;
+  /** data: URL of a stored region snapshot. */
+  regionImage(id: string): Promise<string>;
   ocr(doc: string, page: number): Promise<Doc>;
   /** Shows a file dialog (multi-select) and imports every chosen file. */
   open(reference: boolean): Promise<Doc[]>;
@@ -263,6 +341,8 @@ export interface API {
   theme(t: Theme): Promise<void>;
   dataFolder(): Promise<void>;
   session(v: Record<string, unknown>): Promise<void>;
+  /** Saves the reader's arrangement of the library (document ids, top to bottom). */
+  reorder(ids: string[]): Promise<void>;
   export(): Promise<string | null>;
   flag(id: string): Promise<void>;
   correct(doc: string, block: string, text: string): Promise<Doc>;
