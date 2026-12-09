@@ -374,6 +374,33 @@ function decodeText(data: Buffer) {
     return new TextDecoder("gb18030").decode(data);
   }
 }
+
+function splitMarkdownBlocks(text: string): string[] {
+  const blocks: string[] = [];
+  let start = 0;
+  let fence: string | undefined;
+  const fencesOrBlankLines = /^ {0,3}(`{3,}|~{3,})([^\n]*)|\n\s*\n/gm;
+
+  for (const match of text.matchAll(fencesOrBlankLines)) {
+    const [matched, marker, rest] = match;
+    if (marker) {
+      if (fence) {
+        if (marker[0] === fence[0] && marker.length >= fence.length && !rest.trim()) {
+          fence = undefined;
+        }
+      } else if (marker[0] === "~" || !rest.includes("`")) {
+        fence = marker;
+      }
+    } else if (!fence) {
+      blocks.push(text.slice(start, match.index));
+      start = match.index + matched.length;
+    }
+  }
+
+  blocks.push(text.slice(start));
+  return blocks;
+}
+
 async function importFile(file: string, ref: boolean): Promise<Doc> {
   const format = path.extname(file).slice(1).toLowerCase();
   if (!FORMATS.includes(format))
@@ -403,9 +430,9 @@ async function importFile(file: string, ref: boolean): Promise<Doc> {
       { timeout: 10 * 60_000 },
     ));
   } else {
-    blocks = decodeText(data)
-      .replace(/\r\n?/g, "\n")
-      .split(/\n\s*\n/)
+    const text = decodeText(data).replace(/\r\n?/g, "\n");
+    const paragraphs = format === "md" ? splitMarkdownBlocks(text) : text.split(/\n\s*\n/);
+    blocks = paragraphs
       .filter((t) => t.trim())
       .map((text, i) => ({
         id: "b" + i,
