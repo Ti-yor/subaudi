@@ -21,6 +21,10 @@ import {
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
+import { copyFile, mkdir, rename, writeFile } from "node:fs/promises";
+import { mergeReading } from "./core/readingBackup";
+import { inspectFile, restoreAttachment } from "./core/attachments";
+import { readPdfChunk } from "./core/pdfRead";
 import { Store } from "./storage/store";
 import { hash, verifyAnchor, Flights, estimateTokens } from "./core/primitives";
 import { markdownText } from "./core/markdown";
@@ -72,7 +76,7 @@ import {
   type KnowledgePoint,
 } from "./core/flashcards";
 
-const FORMATS = ["md", "txt", "pdf", "docx", "pptx", "ppt"];
+import { FORMATS, launchFiles } from "./core/launch";
 const MAX_IMPORT = 1024 * 1024 * 1024;
 let win: BrowserWindow, store: Store, root: string;
 let generatingCards = false;
@@ -104,7 +108,11 @@ const sidecar =
       const exe = path.join(process.resourcesPath, ...parts);
       if (existsSync(exe)) return { exe, args: extra };
     }
-    if (app.isPackaged) throw Error("组件缺失：" + candidates[0].join("/"));
+    if (app.isPackaged) {
+      if (script.includes("ocr") || script.includes("anki"))
+        throw Error("此安装未包含" + (script.includes("ocr") ? "文字识别" : "Anki") + "组件，请使用完整离线包。");
+      throw Error("组件缺失：" + candidates[0].join("/"));
+    }
     return { exe: "python", args: [path.join(app.getAppPath(), script), ...extra] };
   };
 let parser: LineWorker, ocrWorker: LineWorker, anki: LineWorker;
@@ -247,6 +255,15 @@ const regionPath = (id: string) => {
 };
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 /** Snapshots nobody refers to any more (dismissed frames, deleted notes) are removed at start-up. */
+function regionIds(notes = store.all<AnnotationType>("annotations"), explanations = store.all<Explanation>("explanations")) {
+  const used = new Set<string>();
+  for (const n of notes) if (n.anchor?.region) used.add(n.anchor.region.image);
+  for (const e of explanations) {
+    if (e.anchor?.region) used.add(e.anchor.region.image);
+    if (e.root?.region) used.add(e.root.region.image);
+  }
+  return used;
+}
 function collectRegions() {
   let files: string[] = [];
   try {
@@ -254,12 +271,7 @@ function collectRegions() {
   } catch {
     return;
   }
-  const used = new Set<string>();
-  for (const n of store.all<AnnotationType>("annotations")) if (n.anchor?.region) used.add(n.anchor.region.image);
-  for (const e of store.all<Explanation>("explanations")) {
-    if (e.anchor?.region) used.add(e.anchor.region.image);
-    if (e.root?.region) used.add(e.root.region.image);
-  }
+  const used = regionIds();
   const hour = Date.now() - 3600_000;
   for (const f of files) {
     const id = f.replace(/\.png$/, "");
@@ -379,12 +391,13 @@ async function importFile(file: string, ref: boolean): Promise<Doc> {
   if (!FORMATS.includes(format))
     throw Error(`不支持 .${format} 文件（支持 ${FORMATS.join(" / ")}）`);
   if (statSync(file).size > MAX_IMPORT) throw Error("文件超过 1 GB");
-  const data = readFileSync(file);
-  const id = hash(data);
+  const text = format === "md" || format === "txt";
+  const data = text ? readFileSync(file) : null;
+  const { id, header } = data ? { id: hash(data), header: data } : await inspectFile(file, MAX_IMPORT);
   const existing = store.get<Doc>("docs", id);
   if (existing) {
     if (existing.format === "snapshot") {
-      copyFileSync(file, path.join(root, "objects", id + "." + format));
+      await copyFile(file, path.join(root, "objects", id + "." + format));
       existing.format = format;
       existing.issues = existing.issues.filter((x) => !x.startsWith("从导出恢复"));
     }
@@ -395,7 +408,7 @@ async function importFile(file: string, ref: boolean): Promise<Doc> {
   let blocks: Block[] = [],
     issues: string[] = [];
   if (format === "pdf") {
-    if (data.subarray(0, 1024).indexOf("%PDF-") < 0) throw Error("不是有效的 PDF 文件");
+    if (header.subarray(0, 1024).indexOf("%PDF-") < 0) throw Error("不是有效的 PDF 文件");
   } else if (format === "docx" || format === "pptx" || format === "ppt") {
     stage("正在解析 " + path.basename(file));
     ({ blocks, issues } = await parser.call(
@@ -403,7 +416,7 @@ async function importFile(file: string, ref: boolean): Promise<Doc> {
       { timeout: 10 * 60_000 },
     ));
   } else {
-    blocks = decodeText(data)
+    blocks = decodeText(data!)
       .replace(/\r\n?/g, "\n")
       .split(/\n\s*\n/)
       .filter((t) => t.trim())
@@ -424,7 +437,7 @@ async function importFile(file: string, ref: boolean): Promise<Doc> {
     reference: ref,
     cloud: true,
   };
-  copyFileSync(file, objectPath(doc));
+  await copyFile(file, objectPath(doc));
   store.put("docs", id, doc);
   return doc;
 }
@@ -982,7 +995,21 @@ const RestoreExplanation = z.object({
   review: z.string(),
 });
 
-app.whenReady().then(async () => {
+// Keep launch requests until the renderer has initialized its session and subscribed.
+const pendingFiles = launchFiles(process.argv.slice(app.isPackaged ? 1 : 2), process.cwd());
+const primary = app.requestSingleInstanceLock({ files: pendingFiles });
+if (!primary) app.quit();
+else app.on("second-instance", (_event, _args, cwd, data) => {
+  const files = (data as { files?: unknown })?.files;
+  if (Array.isArray(files)) pendingFiles.push(...launchFiles(files, cwd));
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  if (pendingFiles.length) win.webContents.send("launch-ready");
+});
+
+if (primary) app.whenReady().then(async () => {
   root = app.getPath("userData");
   mkdirSync(path.join(root, "objects"), { recursive: true });
   store = new Store(path.join(root, "subaudi.sqlite"));
@@ -1077,8 +1104,13 @@ app.whenReady().then(async () => {
     }
     return call(command);
   });
+  const components = {
+    ocr: !app.isPackaged || existsSync(path.join(process.resourcesPath, "parser", "ocr", "subaudi-ocr.exe")),
+    anki: !app.isPackaged || existsSync(path.join(process.resourcesPath, "anki", "subaudi-anki.exe")),
+  };
   on("state", () => {
     return {
+      components,
       annotations: store.all("annotations"),
       collections: collections(),
       docs: visibleDocs().map(meta),
@@ -1089,6 +1121,7 @@ app.whenReady().then(async () => {
       session: store.get("session", "current") ?? {},
     };
   });
+  on("launch-files", () => pendingFiles.splice(0, 200));
   on("doc", (id: unknown) => getDoc(z.string().parse(id)));
   on("find", (q: unknown, raw: unknown) => {
     const query = z.string().max(200).parse(q).trim();
@@ -1103,7 +1136,9 @@ app.whenReady().then(async () => {
     const kinds: ("text" | "note" | "explanation")[] = opts.kinds?.length ? opts.kinds : ["text", "note", "explanation"];
     // An empty query only makes sense as a browse of notes (e.g. "every green highlight").
     if (!query && (kinds.includes("text") || !opts.kinds?.length) && !opts.colors?.length) return [];
-    const docs = store.all<Doc>("docs");
+    const docs = opts.docs
+      ? [...new Set(opts.docs)].map(id => store.get<Doc>("docs", id)).filter((d): d is Doc => !!d)
+      : store.all<Doc>("docs");
     const byId = new Map(docs.map((d) => [d.id, d]));
     const scope = opts.docs ?? docs.map((d) => d.id);
     const window = (body: string, at: number) => {
@@ -1361,10 +1396,11 @@ app.whenReady().then(async () => {
   on("import-paths", (paths: unknown, reference: unknown) =>
     importMany(z.array(z.string().min(1)).max(200).parse(paths), z.boolean().parse(reference)),
   );
-  on("pdf", (id: unknown) => {
-    const d = getDoc(z.string().parse(id));
-    if (d.format !== "pdf") throw Error("格式错误");
-    return new Uint8Array(readFileSync(objectPath(d)));
+  on("pdf", (raw: unknown, start: number, length: number) => {
+    const id = z.string().regex(/^[a-f0-9]{64}$/).parse(raw);
+    if (!store.db.prepare("SELECT 1 FROM records WHERE kind='docs' AND id=?").get(id))
+      throw Error("文档不存在");
+    return readPdfChunk(objectPath({ id, format: "pdf" }), start, length);
   });
   on("index", (id: unknown, raw: unknown, pages: unknown) => {
     const d = getDoc(z.string().parse(id));
@@ -1529,7 +1565,7 @@ app.whenReady().then(async () => {
   on("data-folder", () => shell.openPath(root));
   on("session", (v) => {
     const value = z.record(z.unknown()).parse(v);
-    if (JSON.stringify(value).length > 200000) throw Error("会话过大");
+    if (JSON.stringify(value).length > 8000000) throw Error("会话过大");
     store.put("session", "current", value);
   });
   on("flag", (id: unknown) => invalidate([z.string().parse(id)]));
@@ -1576,6 +1612,8 @@ app.whenReady().then(async () => {
     const exported = z
       .object({
         schema: z.literal(1),
+        session: z.unknown().optional(),
+        attachments: z.boolean().optional(),
         documents: z.array(z.unknown()).max(5000),
         explanations: z.array(z.unknown()).max(100000).default([]),
         annotations: z.array(z.unknown()).max(1000000).optional(),
@@ -1607,8 +1645,27 @@ app.whenReady().then(async () => {
     const [shelves] = each(exported.shelves ?? [], (v) =>
       z.object({ doc: z.string(), collections: z.array(z.string()).max(200), tags: z.array(z.string()).max(100) }).parse(v),
     );
+    const missing: string[] = [];
+    if (exported.attachments) {
+      const folder = chosen.filePaths[0] + ".files";
+      await mkdir(regionDir(), { recursive: true });
+      const recover = async (file: string, id: string, limit: number) => {
+        if (existsSync(file)) return;
+        try { await restoreAttachment(path.join(folder, path.basename(file)), file, id, limit); }
+        catch { missing.push(path.basename(file)); }
+      };
+      for (const d of documents)
+        if (FORMATS.includes(d.format)) await recover(objectPath(d), d.id, MAX_IMPORT);
+      for (const id of regionIds(annotations, explanations as Explanation[]))
+        if (/^[a-f0-9]{64}$/.test(id)) await recover(regionPath(id), id, 12 * 1024 * 1024);
+    }
     for (const d of documents) {
-      if (store.get("docs", d.id)) continue;
+      const old = store.get<Doc>("docs", d.id);
+      if (old) {
+        if (old.format === "snapshot" && FORMATS.includes(d.format) && existsSync(objectPath(d)))
+          store.put("docs", d.id, { ...old, format: d.format, issues: old.issues.filter(x => !x.startsWith("从导出恢复")) });
+        continue;
+      }
       const has = existsSync(objectPath(d));
       store.put("docs", d.id, {
         ...d,
@@ -1636,6 +1693,9 @@ app.whenReady().then(async () => {
         tags: cleanTags([...mine.tags, ...sh.tags]),
       });
     }
+    const session = mergeReading(store.get("session", "current") ?? {}, exported.session, new Set(documents.map(d => d.id)));
+    store.put("session", "current", session);
+    if (missing.length) await dialog.showMessageBox(win, { type: "warning", message: "附件缺失或校验失败", detail: missing.join("\n") });
     const skipped = [
       badDocs && `${badDocs} 份资料`,
       badExplanations && `${badExplanations} 条解释`,
@@ -1645,31 +1705,53 @@ app.whenReady().then(async () => {
       `已恢复 ${documents.length} 份资料与 ${explanations.length} 条解释` +
         (skipped.length ? ` · 跳过 ${skipped.join("、")}（记录损坏或格式不符）` : ""),
     );
+    return session;
   });
-  on("export", async () => {
+  on("export", async (attachments = false) => {
     const r = await dialog.showSaveDialog(win, {
-      defaultPath: `Subaudi-备份-${new Date().toISOString().slice(0, 10)}.json`,
+      defaultPath: `Subaudi-${attachments === true ? "迁移" : "备份"}-${new Date().toISOString().slice(0, 19).replaceAll(":", "-")}.json`,
       filters: [{ name: "Subaudi 备份", extensions: ["json"] }],
     });
     if (r.canceled || !r.filePath) return null;
-    writeFileSync(
-      r.filePath,
+    const documents = store.all<Doc>("docs");
+    const annotations = store.all<AnnotationType>("annotations");
+    const explanations = store.all<Explanation>("explanations");
+    const session = store.get("session", "current");
+    const missing: string[] = [];
+    if (attachments === true) {
+      const folder = r.filePath + ".files";
+      if (existsSync(folder)) throw Error("同名附件目录已存在，请换一个新文件名，避免混入旧备份。");
+      await mkdir(folder);
+      const save = async (file: string) => {
+        if (!existsSync(file)) { missing.push(path.basename(file)); return; }
+        await copyFile(file, path.join(folder, path.basename(file)));
+      };
+      for (const d of documents) await save(objectPath(d));
+      for (const id of regionIds(annotations, explanations)) await save(regionPath(id));
+    }
+    const tmp = r.filePath + "." + randomUUID() + ".tmp";
+    await writeFile(
+      tmp,
       JSON.stringify({
         schema: 1,
+        attachments: attachments === true,
+        missing,
         adapter: ADAPTER_VERSION,
         selectionRenderer: "react-markdown-static-v1",
-        documents: store.all("docs"),
-        explanations: store.all("explanations"),
+        documents,
+        explanations,
         usage: store.all("usage"),
-        annotations: store.all("annotations"),
+        annotations,
         collections: store.all("collections"),
         shelves: store.db
           .prepare("SELECT id,value FROM records WHERE kind='shelf'")
           .all()
           .map((r) => ({ doc: String(r.id), ...JSON.parse(String(r.value)) })),
-        session: store.get("session", "current"),
+        session,
       }),
     );
+    await rename(tmp, r.filePath);
+    if (missing.length) await dialog.showMessageBox(win, { type: "warning", message: "已保存记录，部分附件缺失", detail: missing.join("\n") });
     return r.filePath;
   });
   await win.loadFile(path.join(__dirname, "index.html"));

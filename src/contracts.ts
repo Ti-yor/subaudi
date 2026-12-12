@@ -293,6 +293,7 @@ export type CollectionCommand =
   | { op: "assign"; docs: string[]; collection: string; add: boolean }
   | { op: "shelve"; doc: string; collections: string[]; tags: string[] };
 export type State = {
+  components: { ocr: boolean; anki: boolean };
   annotations: AnnotationType[];
   collections: CollectionType[];
   docs: DocMeta[];
@@ -307,7 +308,7 @@ export interface API {
   remove(kind: "docs" | "explanations" | "annotations", id: string): Promise<void>;
   annotate(annotation: AnnotationType): Promise<void>;
   savePdf(id: string): Promise<string | null>;
-  restore(): Promise<void>;
+  restore(): Promise<Record<string, unknown> | undefined>;
   original(id: string): Promise<void>;
   external(url: string): Promise<void>;
   cloud(id: string, allow: boolean): Promise<void>;
@@ -330,7 +331,9 @@ export interface API {
   /** Imports dropped files by absolute path. */
   importPaths(paths: string[], reference: boolean): Promise<Doc[]>;
   pathFor(file: File): string;
-  pdf(id: string): Promise<Uint8Array>;
+  launchFiles(): Promise<string[]>;
+  launchReady(cb: () => void): () => void;
+  pdf(id: string, start: number, length: number): Promise<{ size: number; data: Uint8Array }>;
   index(id: string, blocks: Block[], pages?: number): Promise<void>;
   explain(r: RequestType): Promise<Explanation>;
   cancel(): Promise<void>;
@@ -343,7 +346,7 @@ export interface API {
   session(v: Record<string, unknown>): Promise<void>;
   /** Saves the reader's arrangement of the library (document ids, top to bottom). */
   reorder(ids: string[]): Promise<void>;
-  export(): Promise<string | null>;
+  export(attachments?: boolean): Promise<string | null>;
   flag(id: string): Promise<void>;
   correct(doc: string, block: string, text: string): Promise<Doc>;
   event(cb: (s: string) => void): () => void;

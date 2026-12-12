@@ -1,3 +1,4 @@
+import { initSession, persistReading } from "./reading";
 import React, { useState } from "react";
 import type { SettingsType, State, Theme } from "../contracts";
 import { Icon, type IconName } from "./icons";
@@ -366,13 +367,14 @@ export function SettingsDialog({
                 <div className="data-actions">
                   <div className="row">
                     <div>
-                      导出备份
-                      <small>资料文字、批注与解释保存为一个 JSON 文件，不含原文件和 Key。</small>
+                      导出阅读记录
+                      <small>JSON 含文字、批注、解释、进度和书签，不含原件、截图和密钥。</small>
                     </div>
                     <button
                       className="btn"
                       onClick={async () => {
                         try {
+                          await persistReading();
                           const p = await api.export();
                           if (p) toast("已导出到 " + p);
                         } catch (e) {
@@ -386,15 +388,32 @@ export function SettingsDialog({
                   </div>
                   <div className="row">
                     <div>
+                      迁移备份
+                      <small>含原件和框选截图。请将 JSON 和同名 .files 文件夹一起复制，不含密钥和 Anki 卡片库。</small>
+                    </div>
+                    <button className="btn" onClick={async () => {
+                      try {
+                        await persistReading();
+                        const p = await api.export(true);
+                        if (p) toast("已导出到 " + p);
+                      } catch (e) { toastError(e); }
+                    }}>含附件导出</button>
+                  </div>
+                  <div className="row">
+                    <div>
                       从备份恢复
-                      <small>合并导入，不会覆盖现有内容。</small>
+                      <small>进度和书签分别保留较新的记录，其余内容按编号合并。</small>
                     </div>
                     <button
                       className="btn"
                       onClick={async () => {
                         try {
-                          await api.restore();
+                          await persistReading();
+                          const session = await api.restore();
+                          if (!session) return;
+                          initSession(session);
                           await refresh();
+                          dispatchEvent(new Event("reading-restored"));
                         } catch (e) {
                           toastError(e);
                         }

@@ -1,10 +1,15 @@
+import { createPortal } from "react-dom";
+import { Thumbnails } from "./Thumbnails";
+import { pdfSource } from "./pdfSource";
+import { FindBar, type FindRequest } from "./FindBar";
+import { pageRotation, pageNumber, fitScale } from "../pdfView";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as pdfjs from "pdfjs-dist";
 import type { Block, Doc, AnnotationType, AnchorType } from "../contracts";
 import { PdfPage } from "./PdfPage";
 import { Icon } from "./icons";
 import { Menu, menuAt, type MenuState, errText, toast, toastError, mod } from "./kit";
-import { getPosition, setPosition } from "./reading";
+import { getBookmarks, saveBookmarks, getPosition, setPosition } from "./reading";
 import { attachDragSelection } from "./textSelection";
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("./pdf.worker.min.mjs", location.href).href;
@@ -33,27 +38,31 @@ function toPageRect(el: HTMLElement, f: Frame): [number, number, number, number]
 }
 
 export function Pdf({
+  hasOcr,
+  find,
   doc,
   annotations,
   onNote,
   onOverview,
   onDoc,
   onStatus,
-  outlineOpen,
-  setOutlineOpen,
+  outlineHost,
+  onFind,
   framing,
   setFraming,
   regionActive,
   onRegion,
 }: {
+  hasOcr: boolean;
+  find: FindRequest | null;
   doc: Doc;
   annotations: AnnotationType[];
   onNote: (n: AnnotationType) => void;
   onOverview: (block?: string) => void;
   onDoc: (d: Doc) => void;
   onStatus: (s: ReaderStatus) => void;
-  outlineOpen: boolean;
-  setOutlineOpen: (v: boolean) => void;
+  outlineHost: HTMLDivElement | null;
+  onFind: () => void;
   /** Frame tool on: dragging on a page draws a rectangle instead of selecting text (Alt+drag always does). */
   framing: boolean;
   setFraming: (v: boolean) => void;
@@ -79,14 +88,21 @@ export function Pdf({
   const [mode, setMode] = useState(localStorage.getItem("pdf-mode") || "continuous"),
     [size, setSize] = useState({ width: 0, height: 0 }),
     [base, setBase] = useState([612, 792]);
+  const [navigation, setNavigation] = useState<"chapters" | "bookmarks" | "thumbnails">("chapters");
   const [outline, setOutline] = useState<any[]>([]),
-    [history, setHistory] = useState<number[]>([]);
+    [history, setHistory] = useState<{ page: number; fraction: number; fit: typeof fit; scale: number; left: number }[]>([]);
   const [bookmarks, setBookmarks] = useState<number[]>(() =>
-    JSON.parse(localStorage.getItem("pdf-bookmarks-" + doc.id) || "[]"),
+    getBookmarks(doc.id),
   );
   const [menu, setMenu] = useState<MenuState>(null);
   const [transcript, setTranscript] = useState(false),
-    [editing, setEditing] = useState<string | null>(null);
+    [editing, setEditing] = useState<{ page: number; id: string; text: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const livePages = useRef(new Map<number, Block>());
+  const [attempt, setAttempt] = useState(0);
+  const [loadError, setLoadError] = useState("");
+  const [unlock, setUnlock] = useState<{ submit: (value: string) => void; wrong: boolean } | null>(null);
+  const [indexFailed, setIndexFailed] = useState(false);
   const [ocrBusy, setOcrBusy] = useState<number | null>(null);
   const [scanned, setScanned] = useState<Set<number>>(
     () => new Set(doc.blocks.filter((b) => !b.text.trim() && !b.regions).map((b) => b.page!)),
@@ -129,11 +145,12 @@ export function Pdf({
       await ensurePage.current(n);
       const pg = await p.getPage(n);
       // Render the page again at a resolution where the framed part is ~1400 px wide (capped), then crop it.
-      const unitView = pg.getViewport({ scale: 1, rotation });
+      const angle = pageRotation(pg.rotate, rotation);
+      const unitView = pg.getViewport({ scale: 1, rotation: angle });
       const fw = Math.abs(f.x1 - f.x0) * unitView.width,
         fh = Math.abs(f.y1 - f.y0) * unitView.height;
       const sc = Math.max(1, Math.min(4, 1400 / Math.max(fw, fh, 1), 4096 / unitView.width, 4096 / unitView.height));
-      const view = pg.getViewport({ scale: sc, rotation });
+      const view = pg.getViewport({ scale: sc, rotation: angle });
       const full = document.createElement("canvas");
       full.width = Math.floor(view.width);
       full.height = Math.floor(view.height);
@@ -233,12 +250,7 @@ export function Pdf({
     observer.observe(surface.current!);
     return () => observer.disconnect();
   }, []);
-  const actualScale =
-    fit === "manual"
-      ? scale
-      : fit === "page"
-        ? Math.min(Math.max(100, size.width - 48) / base[0], Math.max(100, size.height - 48) / base[1])
-        : Math.min(Math.max(100, size.width - 48) / base[0], 3);
+  const actualScale = fitScale(fit, scale, size, base);
   const pendingGo = useRef<{ page: number; fraction: number } | null>(null);
   const scrollAnchor = useRef({ page, fraction: Math.max(0, Math.min(1, saved?.fraction ?? 0)) });
   const restored = useRef(false);
@@ -247,14 +259,24 @@ export function Pdf({
     const el = pageEl(n);
     if (!el) return false;
     surface.current!.scrollTop = fraction ? el.offsetTop + fraction * el.offsetHeight : el.offsetTop - 24;
-    return true;
+    // Scroll into the render window first, then refine against the measured page.
+    return !fraction || el.dataset.measured === "true";
   };
   const go = (n: number, remember = false, fraction = 0) => {
     n = Math.max(1, Math.min(count || 1, n));
-    if (remember && n !== page) setHistory((h) => [...h.slice(-30), page]);
+    if (remember && surface.current) {
+      const s = surface.current;
+      const el = pageAt(s.scrollTop + 1);
+      if (el) {
+        const entry = { page: Number(el.dataset.pageNumber), fraction: (s.scrollTop - el.offsetTop) / el.offsetHeight,
+          fit, scale, left: s.scrollLeft };
+        setHistory((h) => [...h.slice(-29), entry]);
+      }
+    }
     pendingGo.current = { page: n, fraction };
     scrollAnchor.current = { page: n, fraction };
     setPage(n);
+    if (count) setPosition(doc.id, { page: n, fraction: Math.max(0, Math.min(1, fraction)), fit, scale, progress: (n - 1) / count });
     requestAnimationFrame(() => {
       if (pendingGo.current && scrollToAnchor(pendingGo.current.page, pendingGo.current.fraction)) pendingGo.current = null;
     });
@@ -267,13 +289,18 @@ export function Pdf({
     // First load: return to the exact spot inside the page, not just the page.
     if (!restored.current) {
       restored.current = true;
-      go(page, false, mode === "continuous" ? scrollAnchor.current.fraction : 0);
-    } else go(page);
+      go(page, false, scrollAnchor.current.fraction);
+    } else go(page, false, scrollAnchor.current.fraction);
   }, [count, mode]);
   useEffect(() => {
     const fn = (e: Event) => {
       const d = (e as CustomEvent).detail;
       if (d.doc !== doc.id) return;
+      if (!count) {
+        requestedPage.current = d.page + 1;
+        scrollAnchor.current = { page: d.page + 1, fraction: 0 };
+        return;
+      }
       go(d.page + 1, true);
       setTimeout(() => {
         const el = pageEl(d.page + 1);
@@ -283,7 +310,7 @@ export function Pdf({
     };
     addEventListener("subaudi-page", fn);
     return () => removeEventListener("subaudi-page", fn);
-  }, [count, page, mode, doc.id]);
+  }, [count, page, mode, doc.id, fit, scale]);
 
   /* zoom: keep the point under the cursor (or the view centre) fixed */
   // Focus in layout coordinates: page number + position inside that page (0–1) + where it sat in the viewport.
@@ -301,10 +328,11 @@ export function Pdf({
     }
     return pages[lo];
   };
+  const currentScale = () => Number(pageEl(page)?.dataset.scale) || actualScale;
   const zoomTo = (value: number, clientX?: number, clientY?: number) => {
     const next = Math.max(0.25, Math.min(5, value));
     const s = surface.current!;
-    if (wantScale.current === null && Math.abs(next - actualScale) < 1e-6) {
+    if (wantScale.current === null && Math.abs(next - currentScale()) < 1e-6) {
       // Nothing will re-layout (already at the limit), so do not leave a focus behind.
       setFit("manual");
       setScale(next);
@@ -347,33 +375,30 @@ export function Pdf({
     const anchor = scrollAnchor.current,
       el = pageEl(anchor.page);
     if (el) s.scrollTop = el.offsetTop + anchor.fraction * el.offsetHeight;
-  }, [actualScale, rotation]);
+  }, [actualScale, rotation, fit]);
   useEffect(() => {
-    if (restored.current && mode === "single")
-      setPosition(doc.id, { page, fraction: 0, progress: count ? (page - 1) / count : 0 });
-  }, [page, mode]);
-  useEffect(() => {
+
     localStorage.setItem("pdf-fit", fit);
-    setPosition(doc.id, { fit, scale });
+    if (restored.current) setPosition(doc.id, { fit, scale });
   }, [fit, scale]);
   useEffect(() => {
     const el = surface.current!;
     const wheel = (e: WheelEvent) => {
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
-        zoomTo((wantScale.current ?? actualScale) * Math.exp(-e.deltaY * 0.002), e.clientX, e.clientY);
+        zoomTo((wantScale.current ?? currentScale()) * Math.exp(-e.deltaY * 0.002), e.clientX, e.clientY);
       }
     };
     const key = (e: KeyboardEvent) => {
       // The reader stays mounted (hidden) while the card library is open; keys belong to the cards then.
-      if (e.defaultPrevented || !el.isConnected || el.closest("[hidden]") || !el.offsetParent) return;
+      if (!count || e.defaultPrevented || !el.isConnected || el.closest("[hidden]") || !el.offsetParent) return;
       const t = e.target as HTMLElement;
-      if (t.closest("input,textarea,select,[contenteditable=true],.margin,.scrim,.menu") || document.querySelector(".scrim"))
+      if (t.closest("input,textarea,select,[contenteditable=true],.margin,.scrim,.menu,.find-bar") || document.querySelector(".scrim,.menu"))
         return;
       if ((e.ctrlKey || e.metaKey) && (e.key === "=" || e.key === "+" || e.key === "-" || e.key === "0")) {
         e.preventDefault();
         if (e.key === "0") setFit("width");
-        else zoomTo((wantScale.current ?? actualScale) * (e.key === "-" ? 1 / 1.15 : 1.15));
+        else zoomTo((wantScale.current ?? currentScale()) * (e.key === "-" ? 1 / 1.15 : 1.15));
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -400,35 +425,55 @@ export function Pdf({
   const follow = async (dest: any) => {
     const d = typeof dest === "string" ? await pdf.current.getDestination(dest) : dest;
     if (!d) throw Error("链接目标不存在");
-    go((typeof d[0] === "number" ? d[0] : await pdf.current.getPageIndex(d[0])) + 1, true);
+    const n = (typeof d[0] === "number" ? d[0] : await pdf.current.getPageIndex(d[0])) + 1;
+    const pg = await pdf.current.getPage(n);
+    const view = pg.getViewport({ scale: 1, rotation: pageRotation(pg.rotate, rotation) });
+    const kind = d[1]?.name;
+    const top = kind === "XYZ" ? d[3] : kind === "FitH" || kind === "FitBH" ? d[2] : null;
+    const [, y] = view.convertToViewportPoint(kind === "XYZ" ? d[2] ?? pg.view[0] : pg.view[0], top ?? pg.view[3]);
+    go(n, true, typeof top === "number" ? Math.max(0, Math.min(1, y / view.height)) : 0);
   };
   const commitPage = () => {
-    const n = Math.max(1, Math.min(count, Number(pageInput) || page));
+    const n = pageNumber(pageInput, count);
+    if (n === null || n === page) return setPageInput(String(page));
     go(n, true);
     setPageInput(String(n));
   };
 
   /* load + background text extraction */
   useEffect(() => {
-    let stopped = false;
+    let stopped = false, opened = false;
     let loading: ReturnType<typeof pdfjs.getDocument> | undefined;
     const pending = new Map<number, Promise<void>>();
     (async () => {
-      const data = await api.pdf(doc.id);
+      const source = await pdfSource(doc.id, error => {
+        if (stopped) return;
+        stopped = true;
+        setLoadError(errText(error));
+        setCount(0);
+        setIndexing(null);
+        pdf.current = null;
+        void loading?.destroy();
+      });
       if (stopped) return;
       loading = pdfjs.getDocument({
-        data,
+        ...source,
         cMapUrl: new URL("./cmaps/", location.href).href,
         cMapPacked: true,
         standardFontDataUrl: new URL("./standard_fonts/", location.href).href,
         wasmUrl: new URL("./wasm/", location.href).href,
       });
+      loading.onPassword = (submit: (value: string) => void, reason: number) => {
+        if (!stopped) setUnlock({ submit, wrong: reason === pdfjs.PasswordResponses.INCORRECT_PASSWORD });
+      };
       const p = await loading.promise;
       if (stopped) return;
       pdf.current = p;
       const initial = Math.min(Math.max(requestedPage.current, 1), p.numPages);
       setPage(initial);
       const first = await p.getPage(1);
+      if (stopped) return;
+      opened = true;
       const viewport = first.getViewport({ scale: 1 });
       setBase([viewport.width, viewport.height]);
       setCount(p.numPages);
@@ -455,6 +500,7 @@ export function Pdf({
           const block = await extract(number);
           if (stopped) return;
           await api.index(doc.id, [block], p.numPages);
+          livePages.current.set(number - 1, block);
           indexed.current.add(number - 1);
           enriched.current.add(number - 1);
           if (!block.text.trim()) setScanned((s) => new Set(s).add(number - 1));
@@ -478,6 +524,7 @@ export function Pdf({
         if (pageBatch.length >= 48 || (i === p.numPages && pageBatch.length)) {
           await api.index(doc.id, pageBatch, p.numPages);
           for (const b of pageBatch) {
+            livePages.current.set(b.page!, b);
             indexed.current.add(b.page!);
             enriched.current.add(b.page!);
           }
@@ -488,20 +535,28 @@ export function Pdf({
       }
       if (stopped) return;
       if (found.length) setScanned((s) => new Set([...s, ...found]));
-      if (missing > 0 || doc.pages !== p.numPages) {
+      if (livePages.current.size || doc.pages !== p.numPages) {
         await api.index(doc.id, [], p.numPages);
-        onDoc(await api.doc(doc.id));
+        const updated = await api.doc(doc.id);
+        if (stopped) return;
+        onDoc(updated);
       }
+      livePages.current.clear();
       setIndexing(null);
     })().catch((e) => {
-      if (!stopped) toastError(e);
+      if (!stopped) {
+        setIndexing(null);
+        if (!opened) { pdf.current = null; setLoadError(errText(e)); return; }
+        setIndexFailed(true);
+        toastError(e);
+      }
     });
     return () => {
       stopped = true;
       void loading?.destroy();
       pdf.current = null;
     };
-  }, [doc.id]);
+  }, [doc.id, attempt]);
 
   /* OCR */
   const pendingScans = [...scanned].filter((n) => !doc.blocks.find((b) => b.page === n)?.regions).sort((a, b) => a - b);
@@ -552,6 +607,7 @@ export function Pdf({
           },
         },
       });
+    else if (indexFailed) onStatus({ text: "文字索引未完成，请重新打开资料重试", active: false });
     else if (indexing)
       onStatus({ text: `正在建立文字索引 ${indexing.done}/${indexing.total} 页`, active: true });
     else if (ocrBusy !== null) onStatus({ text: `正在识别第 ${ocrBusy + 1} 页`, active: true });
@@ -559,16 +615,16 @@ export function Pdf({
       onStatus({
         text: `${pendingScans.length} 页是扫描图像，暂不能选取文字`,
         active: false,
-        action: { label: "全部识别", run: () => void ocrAll() },
+        action: hasOcr ? { label: "全部识别", run: () => void ocrAll() } : undefined,
       });
     else onStatus(count ? { text: `${count} 页 · 文字索引完成`, active: false } : null);
-  }, [batch, indexing, ocrBusy, pendingScans.length, count]);
+  }, [batch, indexing, indexFailed, ocrBusy, pendingScans.length, count, hasOcr]);
   useEffect(() => () => onStatus(null), []);
 
   const toggleBookmark = (n = page) => {
     const next = bookmarks.includes(n) ? bookmarks.filter((x) => x !== n) : [...bookmarks, n].sort((a, b) => a - b);
     setBookmarks(next);
-    localStorage.setItem("pdf-bookmarks-" + doc.id, JSON.stringify(next));
+    saveBookmarks(doc.id, next);
   };
   const renderOutline = (items: any[], lvl = 0): React.ReactNode =>
     items.map((item, i) => (
@@ -587,151 +643,187 @@ export function Pdf({
   const zoomPct = Math.round(actualScale * 100);
   return (
     <>
-      <div className="reader-bar" role="toolbar" aria-label="PDF 工具">
-        <button className="icon-btn" title="目录与书签" aria-pressed={outlineOpen} onClick={() => setOutlineOpen(!outlineOpen)}>
-          <Icon name="toc" />
-        </button>
-        <button
-          className="icon-btn"
-          title="返回跳转前的位置"
-          disabled={!history.length}
-          onClick={() => {
-            go(history[history.length - 1]);
-            setHistory((h) => h.slice(0, -1));
-          }}
-        >
-          <Icon name="back" />
-        </button>
-        <span className="sep" />
-        <button className="icon-btn" title="上一页（←）" disabled={page <= 1} onClick={() => go(page - 1)}>
-          <Icon name="chevronL" />
-        </button>
-        <input
-          className="page-input"
-          aria-label="页码"
-          type="number"
-          min={1}
-          max={count || 1}
-          value={pageInput}
-          onChange={(e) => setPageInput(e.target.value)}
-          onBlur={commitPage}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-            if (e.key === "Escape") setPageInput(String(page));
-          }}
-        />
-        <span className="label">/ {count || "…"}</span>
-        <button className="icon-btn" title="下一页（→）" disabled={page >= count} onClick={() => go(page + 1)}>
-          <Icon name="chevronR" />
-        </button>
-        <span className="sep" />
-        <button className="icon-btn" title={`缩小（${mod}+−）`} onClick={() => zoomTo(actualScale / 1.15)}>
-          <Icon name="zoomOut" />
-        </button>
-        <select
-          className="zoom-select"
-          aria-label="缩放"
-          value={fit === "manual" ? String(zoomPct) : fit}
-          onChange={(e) => {
-            const v = e.target.value;
-            if (v === "width" || v === "page") setFit(v);
-            else zoomTo(Number(v) / 100);
-          }}
-        >
-          <option value="width">适合宽度</option>
-          <option value="page">整页</option>
-          {[...new Set([...ZOOMS, ...(fit === "manual" ? [zoomPct] : [])])]
-            .sort((a, b) => a - b)
-            .map((n) => (
-              <option key={n} value={n}>
-                {n}%
-              </option>
-            ))}
-        </select>
-        <button className="icon-btn" title={`放大（${mod}+＋）`} onClick={() => zoomTo(actualScale * 1.15)}>
-          <Icon name="zoomIn" />
-        </button>
+      {find && count > 0 && <FindBar request={find} doc={doc} pages={livePages.current}
+        status={indexFailed ? "索引失败" : indexing ? "已索引 " + indexing.done + "/" + indexing.total + " 页" : ""}
+        go={n => go(n)} />}
+      <div className="reader-bar" inert={!count} role="toolbar" aria-label="PDF 工具">
+        <div className="tool-group" role="group" aria-label="页面定位">
+          <button
+            className="icon-btn"
+            title="返回跳转前的位置"
+            disabled={!history.length}
+            onClick={() => {
+              const entry = history[history.length - 1];
+              setFit(entry.fit);
+              setScale(entry.scale);
+              go(entry.page, false, entry.fraction);
+              requestAnimationFrame(() => { if (surface.current) surface.current.scrollLeft = entry.left; });
+              setHistory((h) => h.slice(0, -1));
+            }}
+          >
+            <Icon name="back" />
+          </button>
+          <button className="icon-btn" title="上一页（←）" disabled={page <= 1} onClick={() => go(page - 1)}>
+            <Icon name="chevronL" />
+          </button>
+          <input
+            className="page-input"
+            aria-label="页码"
+            type="number"
+            min={1}
+            max={count || 1}
+            value={pageInput}
+            onChange={(e) => setPageInput(e.target.value)}
+            onBlur={commitPage}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+              if (e.key === "Escape") setPageInput(String(page));
+            }}
+          />
+          <span className="label">/ {count || "…"}</span>
+          <button className="icon-btn" title="下一页（→）" disabled={page >= count} onClick={() => go(page + 1)}>
+            <Icon name="chevronR" />
+          </button>
+          <button
+            className={"icon-btn" + (bookmarks.includes(page) ? " on" : "")}
+            title={bookmarks.includes(page) ? "移除本页书签" : "为本页加书签"}
+            aria-pressed={bookmarks.includes(page)}
+            onClick={() => toggleBookmark()}
+          >
+            <Icon name="bookmark" />
+          </button>
+        </div>
+        <div className="tool-group" role="group" aria-label="页面显示">
+          <button className="icon-btn" title={`缩小（${mod}+−）`} onClick={() => zoomTo(currentScale() / 1.15)}>
+            <Icon name="zoomOut" />
+          </button>
+          <select
+            className="zoom-select"
+            aria-label="缩放"
+            value={fit === "manual" ? String(zoomPct) : fit}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v === "width" || v === "page") setFit(v);
+              else zoomTo(Number(v) / 100);
+            }}
+          >
+            <option value="width">适合宽度</option>
+            <option value="page">整页</option>
+            {[...new Set([...ZOOMS, ...(fit === "manual" ? [zoomPct] : [])])]
+              .sort((a, b) => a - b)
+              .map((n) => (
+                <option key={n} value={n}>
+                  {n}%
+                </option>
+              ))}
+          </select>
+          <button className="icon-btn" title={`放大（${mod}+＋）`} onClick={() => zoomTo(currentScale() * 1.15)}>
+            <Icon name="zoomIn" />
+          </button>
+          <button className="btn ghost layout-menu" title="页面显示" aria-haspopup="menu"
+            onClick={e => setMenu(menuAt(e.currentTarget, [
+              { label: "连续滚动", icon: "layers", checked: mode === "continuous", onClick: () => (setMode("continuous"), localStorage.setItem("pdf-mode", "continuous")) },
+              { label: "单页", icon: "file", checked: mode === "single", onClick: () => (setMode("single"), localStorage.setItem("pdf-mode", "single")) },
+              { label: "旋转页面", icon: "rotate", onClick: () => (setRotation((r) => (r + 90) % 360), setBase((b) => [b[1], b[0]])) },
+            ]))}>
+            <Icon name={mode === "continuous" ? "layers" : "file"} size={15} />
+            <span>{mode === "continuous" ? "连续" : "单页"}</span>
+            <Icon name="chevronD" size={12} />
+          </button>
+        </div>
         <span className="grow" />
-        <button
-          className={"icon-btn" + (framing ? " on" : "")}
-          title={framing ? "退出框选（Esc）" : "框选图表或公式，拿去解释或批注（也可按住 Alt 拖动）"}
-          aria-pressed={framing}
-          onClick={() => setFraming(!framing)}
-        >
-          <Icon name="frame" />
-        </button>
-        <button
-          className={"icon-btn" + (bookmarks.includes(page) ? " on" : "")}
-          title={bookmarks.includes(page) ? "移除本页书签" : "为本页加书签"}
-          onClick={() => toggleBookmark()}
-        >
-          <Icon name="bookmark" />
-        </button>
-        <button className="btn ghost" title="AI 导读：这一部分在讲什么、可能卡在哪" onClick={() => onOverview(block?.id)}>
-          <Icon name="guide" />
-          导读
-        </button>
-        <button
-          className="icon-btn"
-          title="更多"
-          aria-haspopup="menu"
-          onClick={(e) =>
-            setMenu(
-              menuAt(
-                e.currentTarget,
-                [
-                  { label: "连续滚动", icon: "layers", checked: mode === "continuous", onClick: () => (setMode("continuous"), localStorage.setItem("pdf-mode", "continuous")) },
-                  { label: "单页", icon: "file", checked: mode === "single", onClick: () => (setMode("single"), localStorage.setItem("pdf-mode", "single")) },
-                  { label: "旋转页面", icon: "rotate", onClick: () => (setRotation((r) => (r + 90) % 360), setBase((b) => [b[1], b[0]])) },
-                  "sep",
-                  { label: "本页文字", icon: "text", onClick: () => setTranscript(true) },
-                  {
-                    label: block?.regions ? "本页已识别" : block?.text.trim() ? "重新识别本页文字" : "识别本页文字",
-                    icon: "scan",
-                    disabled: ocrBusy !== null || !!block?.regions,
-                    onClick: () => void ocr(page - 1),
-                  },
-                  ...(pendingScans.length > 1 ? [{ label: `识别全部 ${pendingScans.length} 个扫描页`, icon: "scan" as const, onClick: () => void ocrAll() }] : []),
-                  "sep",
-                  {
-                    label: "导出带批注的 PDF",
-                    icon: "download",
-                    onClick: () =>
-                      void api.savePdf(doc.id).then((p) => p && toast("已保存到 " + p), toastError),
-                  },
-                  { label: "用系统程序打开", icon: "external", onClick: () => void api.original(doc.id).catch(toastError) },
-                ],
-                "right",
-              ),
-            )
-          }
-        >
-          <Icon name="more" />
-        </button>
+        <div className="tool-group" role="group" aria-label="阅读操作">
+          <button className="icon-btn" title={`查找正文（${mod}+F）`} aria-label="查找正文" onClick={onFind}>
+            <Icon name="search" />
+          </button>
+          <button
+            className={"icon-btn" + (framing ? " on" : "")}
+            title={framing ? "退出框选（Esc）" : "框选图表或公式，拿去解释或批注（也可按住 Alt 拖动）"}
+            aria-pressed={framing}
+            onClick={() => setFraming(!framing)}
+          >
+            <Icon name="frame" />
+          </button>
+          <button className="btn ghost" title="AI 导读：这一部分在讲什么、可能卡在哪" onClick={() => onOverview(block?.id)}>
+            <Icon name="guide" />
+            导读
+          </button>
+          <button
+            className="icon-btn"
+            title="更多"
+            aria-haspopup="menu"
+            onClick={(e) =>
+              setMenu(
+                menuAt(
+                  e.currentTarget,
+                  [
+                    { label: "本页文字", icon: "text", onClick: () => setTranscript(true) },
+                    {
+                      label: !hasOcr ? "文字识别需完整离线版" : block?.regions ? "本页已识别" : block?.text.trim() ? "重新识别本页文字" : "识别本页文字",
+                      icon: "scan",
+                      disabled: !hasOcr || ocrBusy !== null || !!block?.regions,
+                      onClick: () => void ocr(page - 1),
+                    },
+                    ...(hasOcr && pendingScans.length > 1 ? [{ label: `识别全部 ${pendingScans.length} 个扫描页`, icon: "scan" as const, onClick: () => void ocrAll() }] : []),
+                    "sep",
+                    {
+                      label: "导出带批注的 PDF",
+                      icon: "download",
+                      onClick: () =>
+                        void api.savePdf(doc.id).then((p) => p && toast("已保存到 " + p), toastError),
+                    },
+                    { label: "用系统程序打开", icon: "external", onClick: () => void api.original(doc.id).catch(toastError) },
+                  ],
+                  "right",
+                ),
+              )
+            }
+          >
+            <Icon name="more" />
+          </button>
+        </div>
       </div>
       <div className="reader-body">
-        {outlineOpen && (
-          <nav className="outline" aria-label="目录与书签">
-            <h4>目录</h4>
-            {outline.length ? renderOutline(outline) : <p className="empty-side">这份 PDF 没有内置目录。</p>}
-            <h4>书签</h4>
-            {bookmarks.length ? (
-              bookmarks.map((n) => (
-                <button key={n} className={n === page ? "current" : ""} onClick={() => go(n, true)} onContextMenu={(e) => (e.preventDefault(), toggleBookmark(n))}>
-                  第 {n} 页
-                </button>
-              ))
+        {outlineHost && createPortal(
+          <nav className="outline pdf-nav" aria-label="PDF 导航">
+            <div className="segmented" role="group" aria-label="导航方式">
+              {([["chapters", "章节"], ["bookmarks", "书签"], ["thumbnails", "缩略图"]] as const).map(([id, label]) =>
+                <button key={id} aria-pressed={navigation === id} onClick={() => setNavigation(id)}>{label}</button>
+              )}
+            </div>
+            {!count ? <p className="empty-side">打开 PDF 后即可浏览。</p> : navigation === "thumbnails" ? (
+              <Thumbnails pdf={pdf.current} current={page} rotation={rotation} jump={n => go(n, true)} />
+            ) : navigation === "chapters" ? (
+              <div className="outline-items" key="chapters">
+                {outline.length ? renderOutline(outline) : (
+                  <p className="empty-side">这份 PDF 没有内置目录。<button className="link" onClick={() => setNavigation("thumbnails")}>浏览缩略图</button></p>
+                )}
+              </div>
             ) : (
-              <p className="empty-side">点工具栏的书签图标为当前页加书签。</p>
+              <div className="outline-items" key="bookmarks">
+                {!bookmarks.includes(page) && <button className="add-mark" onClick={() => toggleBookmark()}>
+                  <Icon name="plus" size={14} />为第 {page} 页加书签
+                </button>}
+                {bookmarks.map(n => (
+                  <div key={n} className="bookmark-row">
+                    <button aria-current={n === page ? "page" : undefined} className={n === page ? "current" : ""} onClick={() => go(n, true)}>
+                      第 {n} 页
+                    </button>
+                    <button className="icon-btn" title={`移除第 ${n} 页书签`} onClick={() => toggleBookmark(n)}>
+                      <Icon name="close" size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
             )}
-          </nav>
+          </nav>, outlineHost
         )}
         <div
           ref={surface}
           className={"scroll pdf-scroll" + (framing ? " framing" : "")}
           aria-label="PDF 页面"
           onScroll={() => {
-            if (mode !== "continuous") return;
+            if (!restored.current || pendingGo.current) return;
             const el = surface.current!;
             const target = el.scrollTop + Math.min(120, el.clientHeight * 0.25);
             const pages = el.querySelectorAll<HTMLElement>("[data-page-number]");
@@ -761,19 +853,24 @@ export function Pdf({
                 pdf={pdf.current}
                 doc={doc}
                 number={n}
-                scale={actualScale}
+                scale={scale}
+                fit={fit}
+                size={size}
                 rotation={rotation}
                 dimensions={base}
                 surface={surface}
                 scanned={scanned.has(n - 1)}
                 ocrBusy={ocrBusy === n - 1}
-                onOcr={() => void ocr(n - 1)}
+                onOcr={hasOcr ? () => void ocr(n - 1) : undefined}
                 ensurePage={(x, enrich) => ensurePage.current(x, enrich)}
                 onReady={(x) => {
                   const p = pendingGo.current;
                   if (p?.page === x && scrollToAnchor(p.page, p.fraction)) pendingGo.current = null;
                 }}
-                onError={(e) => toast(e, { kind: "error" })}
+                onError={(e) => {
+                  if (pendingGo.current?.page === n) pendingGo.current = null;
+                  toast(e, { kind: "error" });
+                }}
                 onLink={follow}
                 annotations={annotations}
                 onNote={onNote}
@@ -782,35 +879,59 @@ export function Pdf({
             ))}
           {!count && (
             <div className="loading-screen" style={{ height: "60vh" }}>
-              <span className="spinner" />
+              {unlock ? (
+                <form className="pdf-unlock" onSubmit={e => {
+                  e.preventDefault();
+                  const field = e.currentTarget.elements.namedItem("password") as HTMLInputElement;
+                  const value = field.value;
+                  field.value = "";
+                  setUnlock(null);
+                  unlock.submit(value);
+                }}>
+                  <strong>此 PDF 需要密码</strong>
+                  <span>密码仅用于本次打开。解锁后，提取的正文会以明文保存在本机索引和导出的备份中。</span>
+                  {unlock.wrong && <span role="alert">密码不正确，请重试。</span>}
+                  <input type="password" name="password" aria-label="PDF 密码" autoFocus autoComplete="off" required />
+                  <button className="btn primary" type="submit">打开 PDF</button>
+                </form>
+              ) : loadError ? (
+                <div className="pdf-unlock" role="alert">
+                  <strong>无法打开 PDF</strong>
+                  <span>{loadError}</span>
+                  <button className="btn" onClick={() => { setLoadError(""); setAttempt(v => v + 1); }}>重试</button>
+                </div>
+              ) : <span className="spinner" />}
             </div>
           )}
         </div>
         {transcript && (
           <section className="transcript" aria-label="本页文字">
             <header>
-              第 {page} 页文字
+              第 {editing?.page ?? page} 页文字
               <span className="grow" />
               {editing === null ? (
-                <button className="btn ghost" disabled={!block} onClick={() => setEditing(block?.text ?? "")}>
+                <button className="btn ghost" disabled={!block} onClick={() => block && setEditing({ page, id: block.id, text: block.text })}>
                   <Icon name="pen" />
                   修正
                 </button>
               ) : (
                 <>
-                  <button className="btn ghost" onClick={() => setEditing(null)}>
+                  <button className="btn ghost" disabled={saving} onClick={() => setEditing(null)}>
                     取消
                   </button>
                   <button
                     className="btn primary"
-                    disabled={!editing.trim()}
+                    disabled={saving || !editing.text.trim()}
                     onClick={async () => {
                       try {
-                        onDoc(await api.correct(doc.id, block!.id, editing));
+                        setSaving(true);
+                        onDoc(await api.correct(doc.id, editing.id, editing.text));
                         setEditing(null);
-                        toast("本页文字已更新");
+                        toast("第 " + editing.page + " 页文字已更新");
                       } catch (e) {
                         toastError(e);
+                      } finally {
+                        setSaving(false);
                       }
                     }}
                   >
@@ -818,17 +939,17 @@ export function Pdf({
                   </button>
                 </>
               )}
-              <button className="icon-btn" aria-label="关闭" onClick={() => (setTranscript(false), setEditing(null))}>
+              <button className="icon-btn" aria-label="关闭" disabled={saving} onClick={() => (setTranscript(false), setEditing(null))}>
                 <Icon name="close" />
               </button>
             </header>
             {editing !== null ? (
               <div className="body">
-                <textarea autoFocus value={editing} onChange={(e) => setEditing(e.target.value)} aria-label="修正本页文字" />
+                <textarea autoFocus disabled={saving} value={editing.text} onChange={(e) => setEditing({ ...editing, text: e.target.value })} aria-label="修正本页文字" />
               </div>
             ) : (
               <div className="body" data-artifact={doc.id} data-block={block?.id}>
-                {block?.text || "这一页没有可选取的文字。可以在“更多”菜单里识别本页文字。"}
+                {block?.text || (hasOcr ? "这一页没有可选取的文字。可以在“更多”菜单里识别本页文字。" : "这一页没有可选取的文字。可手动修正，或使用完整离线版识别。")}
               </div>
             )}
           </section>

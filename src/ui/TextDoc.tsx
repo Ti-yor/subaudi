@@ -1,8 +1,9 @@
+import { createPortal } from "react-dom";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { AnnotationType, Doc, Explanation } from "../contracts";
 import { MarkdownView } from "./MarkdownView";
 import { Icon } from "./icons";
-import { Menu, menuAt, type MenuState, toastError, formatBytes } from "./kit";
+import { Menu, menuAt, mod, type MenuState, toastError, formatBytes } from "./kit";
 import type { ReadingPrefs } from "./Settings";
 
 const api = window.subaudi;
@@ -21,8 +22,8 @@ export function TextDoc({
   annotations,
   explanations,
   scrollRef,
-  outlineOpen,
-  setOutlineOpen,
+  outlineHost,
+  onFind,
   prefs,
   setPrefs,
   onOverview,
@@ -34,8 +35,8 @@ export function TextDoc({
   annotations: AnnotationType[];
   explanations: Explanation[];
   scrollRef: React.RefObject<HTMLDivElement | null>;
-  outlineOpen: boolean;
-  setOutlineOpen: (v: boolean) => void;
+  outlineHost: HTMLDivElement | null;
+  onFind: () => void;
   prefs: ReadingPrefs;
   setPrefs: (p: ReadingPrefs) => void;
   onOverview: (block?: string) => void;
@@ -123,63 +124,55 @@ export function TextDoc({
   return (
     <>
       <div className="reader-bar" role="toolbar" aria-label="阅读工具">
-        <button className="icon-btn" title="目录" aria-pressed={outlineOpen} disabled={!outline.length} onClick={() => setOutlineOpen(!outlineOpen)}>
-          <Icon name="toc" />
-        </button>
-        <span className="sep" />
-        <button className="icon-btn" title="缩小字号" disabled={prefs.size <= 14} onClick={() => setPrefs({ ...prefs, size: prefs.size - 1 })}>
-          <span style={{ fontSize: 12, fontWeight: 600 }}>A−</span>
-        </button>
-        <span className="label" style={{ minWidth: 30, textAlign: "center" }}>
-          {prefs.size}
-        </span>
-        <button className="icon-btn" title="放大字号" disabled={prefs.size >= 26} onClick={() => setPrefs({ ...prefs, size: prefs.size + 1 })}>
-          <span style={{ fontSize: 15, fontWeight: 600 }}>A＋</span>
-        </button>
-        <button
-          className="btn ghost"
-          title="正文字体"
-          onClick={(e) =>
-            setMenu(
-              menuAt(
-                e.currentTarget,
-                (["serif", "sans", "kai"] as const).map((f) => ({
-                  label: fontLabel[f],
-                  checked: prefs.font === f,
-                  onClick: () => setPrefs({ ...prefs, font: f }),
-                })),
-              ),
-            )
-          }
-        >
-          {fontLabel[prefs.font]}
-          <Icon name="chevronD" size={12} />
-        </button>
+        <div className="tool-group" role="group" aria-label="文字显示">
+          <button className="icon-btn" title="缩小字号" disabled={prefs.size <= 14} onClick={() => setPrefs({ ...prefs, size: prefs.size - 1 })}>
+            <span style={{ fontSize: 12, fontWeight: 600 }}>A−</span>
+          </button>
+          <span className="label" style={{ minWidth: 30, textAlign: "center" }}>
+            {prefs.size}
+          </span>
+          <button className="icon-btn" title="放大字号" disabled={prefs.size >= 26} onClick={() => setPrefs({ ...prefs, size: prefs.size + 1 })}>
+            <span style={{ fontSize: 15, fontWeight: 600 }}>A＋</span>
+          </button>
+          <button
+            className="btn ghost"
+            title="正文字体"
+            onClick={(e) =>
+              setMenu(
+                menuAt(
+                  e.currentTarget,
+                  (["serif", "sans", "kai"] as const).map((f) => ({
+                    label: fontLabel[f],
+                    checked: prefs.font === f,
+                    onClick: () => setPrefs({ ...prefs, font: f }),
+                  })),
+                ),
+              )
+            }
+          >
+            {fontLabel[prefs.font]}
+            <Icon name="chevronD" size={12} />
+          </button>
+        </div>
         <span className="grow" />
-        <button className="btn ghost" title="AI 导读：这一部分在讲什么、可能卡在哪" onClick={() => onOverview(current || undefined)}>
-          <Icon name="guide" />
-          导读
-        </button>
-        <button
-          className="icon-btn"
-          title="更多"
-          onClick={(e) =>
-            setMenu(
-              menuAt(
-                e.currentTarget,
-                [{ label: "用系统程序打开原文件", icon: "external", onClick: () => void api.original(doc.id).catch(toastError) }],
-                "right",
-              ),
-            )
-          }
-        >
-          <Icon name="more" />
-        </button>
+        <div className="tool-group" role="group" aria-label="阅读操作">
+          <button className="icon-btn" title={`查找正文（${mod}+F）`} aria-label="查找正文" onClick={onFind}>
+            <Icon name="search" />
+          </button>
+          <button className="btn ghost" title="AI 导读：这一部分在讲什么、可能卡在哪" onClick={() => onOverview(current || undefined)}>
+            <Icon name="guide" />
+            导读
+          </button>
+          <button className="icon-btn" title="用系统程序打开原文件"
+            onClick={() => void api.original(doc.id).catch(toastError)}>
+            <Icon name="external" />
+          </button>
+        </div>
       </div>
       <div className="reader-body">
-        {outlineOpen && outline.length > 0 && (
+        {outlineHost && createPortal(
           <nav className="outline" aria-label="目录">
-            <h4>目录</h4>
+            {!outline.length && <p className="empty-side">这份资料没有章节标题。按 Ctrl+F 查找正文。</p>}
             {outline.map((o) => (
               <button
                 key={o.id}
@@ -194,7 +187,7 @@ export function TextDoc({
                 {o.title || "（无标题）"}
               </button>
             ))}
-          </nav>
+          </nav>, outlineHost
         )}
         <div className="scroll" ref={scrollRef} onScroll={trackCurrent}>
           <div className="text-column" ref={column}>

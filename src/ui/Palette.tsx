@@ -49,6 +49,7 @@ export function Palette({
   const [kind, setKind] = useState<HitKind | "all">(initialKind);
   const [colors, setColors] = useState<Color[]>([]);
   const [hits, setHits] = useState<SearchHit[]>([]);
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [active, setActive] = useState(0);
   const list = useRef<HTMLDivElement>(null);
@@ -57,8 +58,9 @@ export function Palette({
   const browsing = !query && (kind === "note" || kind === "explanation" || colors.length > 0);
   const scopes: ("doc" | "shelf" | "all")[] = [...(docId ? ["doc" as const] : []), ...(shelf ? ["shelf" as const] : []), "all"];
   useEffect(() => {
+    setFailed(false);
+    setHits([]);
     if (!query && !browsing) {
-      setHits([]);
       setLoading(false);
       return;
     }
@@ -73,7 +75,7 @@ export function Palette({
         })
         .then(
           (h) => live && setHits(h),
-          () => live && setHits([]),
+          () => live && setFailed(true),
         )
         .finally(() => live && setLoading(false));
     }, 140);
@@ -140,6 +142,7 @@ export function Palette({
             placeholder={kind === "note" ? "搜索批注，留空列出全部…" : kind === "explanation" ? "搜索解释，留空列出全部…" : "搜索原文、批注和解释，或输入命令…"}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault();
                 setActive((a) => (a + (e.key === "ArrowDown" ? 1 : -1) + items.length) % Math.max(1, items.length));
@@ -235,8 +238,8 @@ export function Palette({
           )}
           {(query || browsing) && !loading && !hits.length && (
             <div className="palette-empty">
-              {query ? `没有找到“${query}”。` : "这里还没有记录。"}
-              {scope !== "all" ? "按 Tab 换一个范围。" : ""}
+              {failed ? "搜索失败，请重试。" : query ? `没有找到“${query}”。` : "这里还没有记录。"}
+              {!failed && scope !== "all" ? "按 Tab 换一个范围。" : ""}
             </div>
           )}
         </div>

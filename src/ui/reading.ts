@@ -27,6 +27,14 @@ const api = () => window.subaudi;
 
 let positions: Record<string, Position> = read();
 let session: Record<string, unknown> = {};
+type Marks = { at: number; pages: number[] };
+let bookmarks: Record<string, Marks> = {};
+export const getBookmarks = (id: string) => bookmarks[id]?.pages ?? [];
+export function saveBookmarks(id: string, pages: number[]) {
+  bookmarks[id] = { pages, at: Date.now() };
+  localStorage.setItem("pdf-bookmarks-" + id, JSON.stringify(bookmarks[id]));
+  schedule();
+}
 let ready = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let localTimer: ReturnType<typeof setTimeout> | undefined;
@@ -45,6 +53,10 @@ const valid = (p: unknown): p is Position => !!p && typeof p === "object" && typ
 export function initSession(saved: Record<string, unknown>) {
   session = { ...saved };
   delete session.positions;
+  delete session.bookmarks;
+  for (const [id, marks] of Object.entries((saved.bookmarks ?? {}) as Record<string, Marks>)) {
+    if (!bookmarks[id] || marks.at > bookmarks[id].at) bookmarks[id] = marks;
+  }
   delete session.scrolls;
   const stored = (saved.positions ?? {}) as Record<string, unknown>;
   for (const [id, p] of Object.entries(stored))
@@ -57,6 +69,14 @@ export function initSession(saved: Record<string, unknown>) {
   }
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i) ?? "";
+    if (key.startsWith("pdf-bookmarks-")) {
+      const id = key.slice("pdf-bookmarks-".length);
+      try {
+        const raw = JSON.parse(localStorage.getItem(key) || "[]");
+        const marks = Array.isArray(raw) ? { pages: raw, at: 0 } : raw;
+        if (Array.isArray(marks.pages) && (!bookmarks[id] || bookmarks[id].at < marks.at)) bookmarks[id] = marks;
+      } catch {}
+    }
     if (!key.startsWith("pdf-page-")) continue;
     const id = key.slice(9),
       page = Number(localStorage.getItem(key));
@@ -98,6 +118,8 @@ export function setPosition(id: string, patch: Partial<Omit<Position, "at">>) {
 
 export function forgetPosition(id: string) {
   delete positions[id];
+  delete bookmarks[id];
+  localStorage.removeItem("pdf-bookmarks-" + id);
   writeLocal();
   schedule();
 }
@@ -126,13 +148,14 @@ function schedule() {
   timer = setTimeout(flush, 800);
 }
 export function flush() {
+  void persistReading().catch(() => {});
+}
+export async function persistReading() {
   if (!ready) return;
   clearTimeout(timer);
   clearTimeout(localTimer);
   writeLocal();
-  void api()
-    .session({ ...session, positions })
-    .catch(() => {});
+  await api().session({ ...session, positions, bookmarks });
 }
 
 addEventListener("beforeunload", flush);

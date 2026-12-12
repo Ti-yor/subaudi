@@ -32,7 +32,9 @@ const manifest = JSON.parse(await readFile("prompts/manifest.json", "utf8"));
 await cp("prompts/manifest.json", "dist/prompts/manifest.json");
 await cp("prompts/explanation.schema.json", "dist/prompts/explanation.schema.json");
 for (const f of new Set(Object.values(manifest.tasks))) await cp("prompts/" + f, "dist/prompts/" + f);
+// Apply the saved theme before first paint without allowing inline scripts.
+await writeFile("dist/theme.js", 'document.documentElement.dataset.theme = localStorage.getItem("theme") || "light";');
 await writeFile(
   "dist/index.html",
-  `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; font-src 'self' data:;"><title>Subaudi</title><link rel="stylesheet" href="app.css"><script>document.documentElement.dataset.theme=localStorage.getItem("theme")||"light"</script><div id="root"></div><script type="module" src="app.js"></script></html>`,
+  `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; font-src 'self' data:;"><title>Subaudi</title><link rel="stylesheet" href="app.css"><script src="theme.js"></script><div id="root"></div><script type="module" src="app.js"></script></html>`,
 );

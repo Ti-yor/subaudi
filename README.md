@@ -9,7 +9,7 @@
   <a href="#下载与安装">下载</a> ·
   <a href="#从源码构建">从源码构建</a> ·
   <a href="docs/ARCHITECTURE.md">架构</a> ·
-  <a href="docs/CHANGELOG-0.3.0.md">更新说明</a>
+  <a href="docs/CHANGELOG-0.4.0.md">更新说明</a>
 </p>
 
 ![Subaudi 主界面：左侧资料库，中间教材正文，右侧页边解释](docs/images/explanation.png)
@@ -75,7 +75,7 @@
 
 ## 下载与安装
 
-在本仓库的 Releases 页面下载最新的 `Subaudi-版本号.exe`，双击运行，无需安装，也不需要 Python 或 Office。
+在 [GitHub Releases](https://github.com/Ti-yor/subaudi/releases/latest) 下载 Windows x64 完整版 `Subaudi-版本号.exe`，双击运行，无需安装，也不需要 Python 或 Office。
 
 - 系统要求：Windows 10 / 11，64 位
 - 发布包暂未签名，Windows 可能提示“已保护你的电脑”，点 **更多信息 → 仍要运行**
@@ -105,6 +105,16 @@
 ---
 
 ## 从源码构建
+
+### Windows 基础阅读版
+
+参见 [Electron 与 WebView2 的本机对照和 PDF 分段读取测试](docs/READER-RUNTIME.md)。
+
+基础版保留 PDF、文本和 Office 阅读、批注、搜索与备份。OCR 和 Anki 需要完整离线版。两版使用同一数据目录，切换前请先退出正在运行的版本。
+
+准备好下文的构建环境和 Office 解析程序后，运行 `npm run dist:reader`，便携版输出到 `release/reader/`。也可以用 `npm run pack:reader` 仅生成展开目录，再运行 `node scripts/reader-smoke.mjs`，用两个临时用户目录检查混排 PDF、跳转返回和带附件迁移。构建完整包后可运行 `node scripts/reader-smoke.mjs --full` 检查同一组阅读操作。
+
+### 构建环境与完整包
 
 ### 环境要求
 
@@ -227,7 +237,8 @@ docs/                   使用手册与设计文档
 | [提示词协议](docs/PROMPTS.md) | 各任务的系统指令、输入输出契约 |
 | [卡片库](docs/ANKI.md) | Anki 集成的数据边界、构建与升级 |
 | [验收标准](docs/ACCEPTANCE.md)、[评测记录](docs/EVALUATION.md) | 内容质量的评测方法与已发现的问题 |
-| [0.3.0 更新说明](docs/CHANGELOG-0.3.0.md) | 本版本：笔记导出、批注与解释搜索、分组与标签、框选图表，以及 PDF 阅读修复 |
+| [0.4.0 更新说明](docs/CHANGELOG-0.4.0.md) | PDF 导航、文内查找、阅读记录与附件迁移 |
+| [0.3.0 更新说明](docs/CHANGELOG-0.3.0.md) | 笔记导出、批注与解释搜索、分组与标签、框选图表，以及 PDF 阅读修复 |
 | [0.2.0 更新说明](docs/CHANGELOG-0.2.0.md) | 界面重构、可用性修复与瘦身 |
 | [与 Obsidian、Zotero 的差距调研](docs/OBSIDIAN-ZOTERO-GAP.md) | 两者有而 Subaudi 缺的核心功能、优先级与不做的理由 |
 | [发布到 GitHub](docs/PUBLISHING.md) | 维护者：建立仓库、首次上传、发版、许可证义务、泄露后的处理 |

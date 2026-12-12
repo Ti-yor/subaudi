@@ -21,10 +21,11 @@ const paths = {
   chevronR: "M9 6l6 6-6 6",
   chevronD: "M6 9l6 6 6-6",
   chevronU: "M6 15l6-6 6 6",
+  switchDocs: "M4 8h16l-4-4M20 16H4l4 4",
   back: "M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3",
   zoomIn: "M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14zM16 16l4 4M8 11h6M11 8v6",
   zoomOut: "M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14zM16 16l4 4M8 11h6",
-  toc: "M4 6h16M4 12h10M4 18h13",
+  compass: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0zM16 8l-2.5 5.5L8 16l2.5-5.5z",
   bookmark: "M6 3h12v18l-6-4-6 4z",
   rotate: "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7",
   scan: "M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10",
@@ -59,7 +60,7 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d={paths[name]} />
+      {name === "more" ? [5, 12, 19].map(x => <circle key={x} cx={x} cy={12} r={1.8} fill="currentColor" stroke="none" />) : <path d={paths[name]} />}
     </svg>
   );
 }

@@ -1,3 +1,4 @@
+import { pageRotation, fitScale } from "../pdfView";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as pdfjs from "pdfjs-dist";
 import type { Doc, AnnotationType } from "../contracts";
@@ -12,7 +13,7 @@ export function PdfPage({
   pdf,
   doc,
   number,
-  scale,
+  scale: manualScale, fit, size,
   rotation,
   dimensions,
   surface,
@@ -31,13 +32,15 @@ export function PdfPage({
   doc: Doc;
   number: number;
   scale: number;
+  fit: string;
+  size: { width: number; height: number };
   rotation: number;
   dimensions: number[];
   surface: React.RefObject<HTMLDivElement | null>;
   ensurePage: (n: number, enrich?: boolean) => Promise<void>;
   scanned: boolean;
   ocrBusy: boolean;
-  onOcr: () => void;
+  onOcr?: () => void;
   onReady: (n: number) => void;
   onError: (e: string) => void;
   onLink: (dest: any) => Promise<void>;
@@ -52,6 +55,11 @@ export function PdfPage({
     // so highlights follow a zoom immediately instead of waiting for the re-render.
     [unit, setUnit] = useState<{ transform: number[]; view: number[]; rotation: number } | null>(null);
   const [base, setBase] = useState(dimensions);
+  // A placeholder uses the first page's dimensions until this page has been measured.
+  useLayoutEffect(() => {
+    if (base !== dimensions) onReady(number);
+  }, [base, dimensions, number]);
+  const scale = fitScale(fit, manualScale, size, base);
   const pageBlock = doc.blocks.find((b) => b.page === number - 1);
   // Re-render the text layer only when what it shows changes (OCR result / manual correction).
   // Background indexing also updates `doc`, but must not rebuild a layer the reader is selecting in.
@@ -94,17 +102,17 @@ export function PdfPage({
   // above the view, shift the scroll by the difference so the text being read stays put.
   const height = base[1] * scale,
     lastHeight = useRef(height),
-    lastScale = useRef(scale);
+    lastScale = useRef(manualScale);
   useLayoutEffect(() => {
     const before = lastHeight.current,
-      sameScale = lastScale.current === scale;
+      sameScale = lastScale.current === manualScale;
     lastHeight.current = height;
-    lastScale.current = scale;
+    lastScale.current = manualScale;
     const s = surface.current,
       el = host.current;
     if (!s || !el || !sameScale || before === height) return;
     if (el.offsetTop + before <= s.scrollTop) s.scrollTop += height - before;
-  }, [height, scale]);
+  }, [height, manualScale]);
   useEffect(() => {
     const observer = new IntersectionObserver(
       ([entry]) => {
@@ -136,9 +144,10 @@ export function PdfPage({
       }
       const pg = await pdf.getPage(number);
       if (cancelled) return;
-      const unitView = pg.getViewport({ scale: 1, rotation });
+      const angle = pageRotation(pg.rotate, rotation);
+      const unitView = pg.getViewport({ scale: 1, rotation: angle });
       setBase([unitView.width, unitView.height]);
-      const view = pg.getViewport({ scale, rotation });
+      const view = pg.getViewport({ scale, rotation: angle });
       // Build off-DOM so a scale change does not expose a half-built selectable layer.
       const fragment = document.createElement("div");
       const canvas = document.createElement("canvas"),
@@ -335,6 +344,8 @@ export function PdfPage({
       ref={host}
       className="pdf-page"
       data-page-number={number}
+      data-scale={scale}
+      data-measured={base !== dimensions}
       style={{ width: base[0] * scale, height: base[1] * scale }}
     >
       <div className="page-content" />
@@ -342,9 +353,9 @@ export function PdfPage({
       {visible && scanned && !pageBlock?.regions && (
         <div className="scan-chip">
           这一页是图片，暂不能选取文字
-          <button disabled={ocrBusy} onClick={onOcr}>
+          {onOcr && <button disabled={ocrBusy} onClick={onOcr}>
             {ocrBusy ? "识别中…" : "识别文字"}
-          </button>
+          </button>}
         </div>
       )}
       {frame && (

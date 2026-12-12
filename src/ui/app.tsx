@@ -21,12 +21,14 @@ import {
 import { Pdf, type ReaderStatus } from "./Pdf";
 import { TextDoc } from "./TextDoc";
 import { Margin, type Failure, type Target } from "./Margin";
+import { ReadingRecords } from "./ReadingRecords";
+import { FindBar, type FindRequest } from "./FindBar";
 import { Palette, type Command } from "./Palette";
 import { SettingsDialog, type ReadingPrefs, type SettingsTab } from "./Settings";
 import { AnkiPanel } from "./AnkiPanel";
 import { highlightColors } from "./PdfPage";
 import { ExportNotesDialog, NameDialog, RegionImage, ShelfDialog, collectionPath, collectionTree } from "./LibraryDialogs";
-import { forgetPosition, getPosition, initSession, patchSession, positionsVersion, setPosition, subscribePositions } from "./reading";
+import { persistReading, forgetPosition, getPosition, initSession, patchSession, positionsVersion, setPosition, subscribePositions } from "./reading";
 
 declare global {
   interface Window {
@@ -67,14 +69,22 @@ const loadFilter = (): ShelfFilter => {
 function App() {
   const [state, setState] = useState<State | null>(null);
   const [bootError, setBootError] = useState("");
+  const [restoreVersion, setRestoreVersion] = useState(0);
+  useEffect(() => {
+    const reset = () => setRestoreVersion(v => v + 1);
+    addEventListener("reading-restored", reset);
+    return () => removeEventListener("reading-restored", reset);
+  }, []);
   const [docId, setDocId] = useState("");
   const [doc, setDoc] = useState<Doc | null>(null);
   const [expId, setExpId] = useState("");
   const [view, setView] = useState<"read" | "cards">("read");
   const [sidebar, setSidebar] = useState(localStorage.getItem("sidebar") !== "0");
   const [panel, setPanel] = useState(false);
-  const [outlineOpen, setOutlineOpen] = useState(localStorage.getItem("outline") === "1");
-  const [sideTab, setSideTab] = useState<"notes" | "exps">("notes");
+  const [section, setSection] = useState<"library" | "outline" | "records">(
+    localStorage.getItem("outline") === "1" ? "outline" : "library",
+  );
+  const [outlineHost, setOutlineHost] = useState<HTMLDivElement | null>(null);
   const [draft, setDraft] = useState<(Target & { focus?: boolean }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [stage, setStage] = useState("");
@@ -83,6 +93,11 @@ function App() {
   const [sel, setSel] = useState<Sel | null>(null);
   const [note, setNote] = useState<AnnotationType | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
+  const [previousId, setPreviousId] = useState("");
+  const previous = state?.docs.find(d => d.id === previousId);
+  const previousFind = useRef<FindRequest | null>(null);
+  const [find, setFind] = useState<FindRequest | null>(null);
+  const activeFind = find && find.doc === doc?.id && view === "read" ? find : null;
   const [palette, setPalette] = useState<{ q: string; kind?: HitKind | "all" } | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [filter, setFilterState] = useState<ShelfFilter>(loadFilter);
@@ -100,7 +115,7 @@ function App() {
   const [dragDoc, setDragDoc] = useState<{ id: string; over?: string; after?: boolean } | null>(null);
   const generation = useRef(0);
   const initialized = useRef(false);
-  const locate = useRef<{ doc: string; block: string } | null>(null);
+  const locate = useRef<{ doc: string; block: string; page?: number } | null>(null);
 
   /* ───── theme & reading prefs ───── */
   useEffect(() => {
@@ -119,7 +134,7 @@ function App() {
     localStorage.setItem("reading", JSON.stringify(prefs));
   }, [prefs]);
   useEffect(() => localStorage.setItem("sidebar", sidebar ? "1" : "0"), [sidebar]);
-  useEffect(() => localStorage.setItem("outline", outlineOpen ? "1" : "0"), [outlineOpen]);
+  useEffect(() => localStorage.setItem("outline", section === "outline" ? "1" : "0"), [section]);
 
   /* ───── data ───── */
   const refresh = useCallback(async () => {
@@ -156,7 +171,7 @@ function App() {
     return () => {
       live = false;
     };
-  }, [docId]);
+  }, [docId, restoreVersion]);
   const docMeta = state?.docs.find((d) => d.id === docId);
   const exp = state?.explanations.find((e) => e.id === expId);
   const path = useMemo(() => {
@@ -180,6 +195,7 @@ function App() {
 
   /* ───── library filter (collections / tags) ───── */
   const setFilter = (f: ShelfFilter) => {
+    setNameQuery("");
     setFilterState(f);
     localStorage.setItem("library-filter", JSON.stringify(f));
   };
@@ -206,6 +222,11 @@ function App() {
     if (!filterValid || filter.type === "all") return docs;
     return docs.filter((d) => (filter.type === "collection" ? inCollection(d, filter.id) : d.tags.includes(filter.name)));
   }, [state?.docs, filter, filterValid, inCollection]);
+  const [nameQuery, setNameQuery] = useState("");
+  const shownDocs = useMemo(() => {
+    const q = nameQuery.trim().toLocaleLowerCase();
+    return q ? shelfDocs.filter(d => d.name.toLocaleLowerCase().includes(q)) : shelfDocs;
+  }, [shelfDocs, nameQuery]);
   const filterLabel =
     filterValid && filter.type === "collection"
       ? collectionPath(filter.id, state?.collections ?? [])
@@ -251,6 +272,7 @@ function App() {
   /* Reflowed text: remember the block at the top of the view (survives font and width changes). */
   const recordText = (d: Doc) => {
     const s = textScroll.current;
+    if (d.format === "snapshot" && getPosition(d.id)?.page) return;
     if (!s || (restoring.current?.doc === d.id && Date.now() < restoring.current.until)) return;
     restoring.current = null;
     const top = s.getBoundingClientRect().top + 1;
@@ -290,7 +312,7 @@ function App() {
       const target = locate.current;
       if (target && target.doc === doc.id) {
         locate.current = null;
-        locateBlock(doc, target.block);
+        locateBlock(doc, target.block, target.page);
       } else if (doc.format !== "pdf" && textScroll.current) {
         // Images and fonts keep loading for a moment; hold the spot until the reader takes over.
         restoring.current = { doc: doc.id, until: Date.now() + 4000 };
@@ -313,7 +335,7 @@ function App() {
       settle.disconnect();
       events.forEach((e) => removeEventListener(e, takeOver, { capture: true }));
     };
-  }, [doc?.id, docId]);
+  }, [doc?.id, docId, restoreVersion]);
   // Font size / column width changes reflow the text: keep the same passage at the top.
   useEffect(() => {
     if (doc && doc.format !== "pdf") requestAnimationFrame(() => restoreText(doc));
@@ -323,19 +345,25 @@ function App() {
   const openDoc = (id: string) => {
     if (id === docId) return setView("read");
     generation.current++;
+    setBusy(false);
+    setPreviousId(docId);
+    setFind(previousFind.current?.doc === id && !locate.current ? previousFind.current : null);
+    previousFind.current = activeFind;
     setDocId(id);
     setView("read");
     setFraming(false);
+    setPanel(false);
     setDraft(null);
     setOverview(null);
     setFailure(null);
     setSel(null);
     if (exp && exp.root.doc !== id) setExpId("");
   };
-  const locateBlock = (d: Doc, block: string) => {
+  const locateBlock = (d: Doc, block: string, fallback?: number) => {
     const b = d.blocks.find((x) => x.id === block);
     if (d.format === "pdf") {
-      if (b?.page !== undefined) dispatchEvent(new CustomEvent("subaudi-page", { detail: { doc: d.id, page: b.page } }));
+      const page = b?.page ?? fallback;
+      if (page !== undefined) dispatchEvent(new CustomEvent("subaudi-page", { detail: { doc: d.id, page } }));
       return;
     }
     const el = document.getElementById("block-" + block);
@@ -344,14 +372,16 @@ function App() {
     el.classList.add("located");
     setTimeout(() => el.classList.remove("located"), 1800);
   };
-  const jump = (did: string, block: string) => {
+  const jump = (did: string, block: string, page?: number) => {
     setView("read");
-    if (did === docId && doc) return locateBlock(doc, block);
+    if (did === docId && doc) return locateBlock(doc, block, page);
     if (!state?.docs.some((d) => d.id === did)) return toast("这份资料已不在资料库中");
-    locate.current = { doc: did, block };
+    locate.current = { doc: did, block, page };
     openDoc(did);
   };
   const openExp = (id: string) => {
+    generation.current++;
+    setBusy(false);
     setExpId(id);
     setDraft(null);
     setOverview(null);
@@ -366,12 +396,32 @@ function App() {
       const docs = paths ? await api.importPaths(paths, ref) : await api.open(ref);
       if (!docs.length) return;
       await refresh();
+      setNameQuery("");
       openDoc(docs[docs.length - 1].id);
       toast(docs.length > 1 ? `已导入 ${docs.length} 份资料` : `已打开《${docs[0].name}》`);
     } catch (e) {
       toastError(e);
     }
   };
+  const importLatest = useRef(importDocs);
+  importLatest.current = importDocs;
+  const ready = !!state;
+  useEffect(() => {
+    if (!ready) return;
+    let chain = Promise.resolve();
+    const drain = () => {
+      chain = chain.then(async () => {
+        for (;;) {
+          const files = await api.launchFiles();
+          if (!files.length) break;
+          await importLatest.current(files);
+        }
+      }).catch(e => { toastError(e); });
+    };
+    const unsubscribe = api.launchReady(drain);
+    drain();
+    return unsubscribe;
+  }, [ready]);
   useEffect(() => {
     let depth = 0;
     const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes("Files");
@@ -558,7 +608,7 @@ function App() {
       await api.remove(kind, id);
       if (kind === "docs" && id === docId) {
         const next = state?.docs.find((d) => d.id !== id);
-        setDocId(next?.id ?? "");
+        openDoc(next?.id ?? "");
         setExpId("");
       }
       if (kind === "explanations" && (id === expId || path.some((p) => p.id === id))) setExpId("");
@@ -574,7 +624,7 @@ function App() {
   const moveDoc = async (id: string, to: number) => {
     if (!state) return;
     const ids = state.docs.map((d) => d.id),
-      shown = shelfDocs.map((d) => d.id).filter((x) => x !== id);
+      shown = shownDocs.map((d) => d.id).filter((x) => x !== id);
     if (!ids.includes(id)) return;
     ids.splice(ids.indexOf(id), 1);
     to = Math.max(0, Math.min(shown.length, to));
@@ -595,15 +645,25 @@ function App() {
     const id = dragDoc?.id;
     setDragDoc(null);
     if (!id || !state || id === overId) return;
-    const rest = shelfDocs.map((d) => d.id).filter((x) => x !== id);
+    const rest = shownDocs.map((d) => d.id).filter((x) => x !== id);
     void moveDoc(id, rest.indexOf(overId) + (after ? 1 : 0));
   };
 
   /* ───── hotkeys ───── */
+  const openFind = () => {
+    if (!doc) return;
+    const selection = getSelection();
+    const seed = readerRoot.current?.contains(selection?.anchorNode ?? null)
+      ? selection?.toString().trim().slice(0, 250) ?? "" : "";
+    setSel(null);
+    setFind({ doc: doc.id, seed, close: () => setFind(null) });
+  };
   const commands: Command[] = [
     { id: "open", label: "打开资料…", icon: "plus", keys: mod + "+O", run: () => void importDocs(null) },
     { id: "ref", label: "添加参考资料…", icon: "book", run: () => void importDocs(null, true) },
-    { id: "cards", label: view === "cards" ? "回到阅读" : "打开卡片库", icon: "cards", run: () => setView(view === "cards" ? "read" : "cards") },
+    ...(state?.components.anki ? [{ id: "cards", label: view === "cards" ? "回到阅读" : "打开卡片库", icon: "cards" as const, run: () => setView(view === "cards" ? "read" : "cards") }] : []),
+    ...(doc && view === "read" ? [{ id: "find", label: "查找当前正文", icon: "search" as const, keys: mod + "+F",
+      run: openFind }] : []),
     { id: "side", label: sidebar ? "隐藏侧栏" : "显示侧栏", icon: "sidebar", keys: mod + "+\\", run: () => setSidebar(!sidebar) },
     { id: "margin", label: panel ? "隐藏解释栏" : "显示解释栏", icon: "panel", keys: mod + "+J", run: () => setPanel(!panel) },
     ...(doc ? [{ id: "guide", label: "AI 导读当前部分", icon: "guide" as const, run: () => void showOverview() }] : []),
@@ -623,18 +683,28 @@ function App() {
     { id: "browse-exps", label: "浏览解释…", icon: "spark", run: () => setPalette({ q: "", kind: "explanation" }) },
     { id: "new-shelf", label: "新建分组…", icon: "folder", run: () => newCollection() },
     ...(doc?.format === "pdf" ? [{ id: "frame", label: framing ? "退出框选" : "框选图表或公式", icon: "frame" as const, run: () => setFraming(!framing) }] : []),
-    { id: "export", label: "导出备份…", icon: "download", run: () => void api.export().then((p) => p && toast("已导出到 " + p), toastError) },
+    { id: "export", label: "导出备份…", icon: "download", run: () => void persistReading().then(() => api.export()).then((p) => p && toast("已导出到 " + p), toastError) },
   ];
   const hot = useRef<(e: KeyboardEvent) => void>(() => {});
   hot.current = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || e.isComposing || document.querySelector(".scrim,.menu")) return;
     const m = e.ctrlKey || e.metaKey;
+    if (e.key === "Escape" && activeFind) return activeFind.close();
     if (e.key === "Escape" && sel) return setSel(null);
     if (e.key === "Escape" && framing) return setFraming(false);
     if (!m) return;
     const k = e.key.toLowerCase();
-    if (k === "k" || (k === "f" && !e.shiftKey)) {
+    if (k === "tab" && previous && view === "read") {
       e.preventDefault();
-      setPalette({ q: k === "f" ? (getSelection()?.toString().trim().slice(0, 60) ?? "") : "" });
+      if (!e.repeat) openDoc(previous.id);
+    } else if (k === "k" || (k === "f" && !e.shiftKey)) {
+      e.preventDefault();
+      if (k === "f" && doc && view === "read") {
+        openFind();
+      } else {
+        setFind(null);
+        setPalette({ q: "" });
+      }
     } else if (k === "o") {
       e.preventDefault();
       void importDocs(null);
@@ -672,7 +742,7 @@ function App() {
     <>
       <header className="titlebar">
         <div className="left">
-          <button className="icon-btn" title={`侧栏（${mod}+\\）`} aria-pressed={sidebar} onClick={() => setSidebar(!sidebar)}>
+          <button disabled={view === "read" && showWelcome && !tree.length} className="icon-btn" title={`侧栏（${mod}+\\）`} aria-pressed={sidebar} onClick={() => setSidebar(!sidebar)}>
             <Icon name="sidebar" />
           </button>
           <div className="brand">
@@ -684,12 +754,17 @@ function App() {
           {view === "cards" ? "卡片库" : (docMeta?.name ?? "")}
         </div>
         <div className="right">
-          <button className="search-trigger" onClick={() => setPalette({ q: "" })}>
+          {previous && view === "read" && (
+            <button className="icon-btn" title={`切换到《${previous.name}》（${mod}+Tab）`} onClick={() => openDoc(previous.id)}>
+              <Icon name="switchDocs" />
+            </button>
+          )}
+          <button title="搜索正文、批注、解释或运行命令" className="search-trigger" onClick={() => { setFind(null); setPalette({ q: "" }); }}>
             <Icon name="search" size={14} />
-            <span>搜索</span>
+            <span>搜索与命令</span>
             <kbd>{mod}+K</kbd>
           </button>
-          <div className="tab-switch" role="group" aria-label="视图">
+          {state.components.anki && <div className="tab-switch" role="group" aria-label="视图">
             <button aria-pressed={view === "read"} onClick={() => setView("read")}>
               <Icon name="book" size={15} />
               阅读
@@ -698,8 +773,8 @@ function App() {
               <Icon name="cards" size={15} />
               卡片
             </button>
-          </div>
-          {view === "read" && (
+          </div>}
+          {view === "read" && !showWelcome && (
             <button className="icon-btn" title={`解释栏（${mod}+J）`} aria-pressed={panel} onClick={() => setPanel(!panel)}>
               <Icon name="panel" />
             </button>
@@ -710,13 +785,24 @@ function App() {
         </div>
       </header>
 
-      <AnkiPanel doc={doc ?? undefined} active={view === "cards"} navigation={sidebar} close={() => setView("read")} canAsk={canAsk} openSettings={() => setSettingsTab("ai")} />
+      {state.components.anki && <AnkiPanel doc={doc ?? undefined} active={view === "cards"} navigation={sidebar} close={() => setView("read")} canAsk={canAsk} openSettings={() => setSettingsTab("ai")} />}
 
       <div className="shell" hidden={view !== "read"}>
-        {sidebar && (
-          <aside className="sidebar" aria-label="资料库">
+        {sidebar && (!showWelcome || tree.length > 0) && (
+          <aside className="sidebar" aria-label="阅读侧栏">
+            {!showWelcome && <nav className="reader-sections" aria-label="侧栏内容">
+              {([["library", "资料库", "book"], ["outline", "导航", "compass"], ["records", "记录", "pen"]] as const).map(([id, title, icon]) =>
+                <button key={id} aria-pressed={section === id} onClick={() => setSection(id)}>
+                  <Icon name={icon} size={15} />{title}
+                </button>)}
+            </nav>}
+            {!showWelcome && section !== "library" && (
+              <div className="side-scope" title={docMeta?.name}>{docMeta?.name.replace(/\.[^.]+$/, "")}</div>
+            )}
+            {!showWelcome && section === "outline" && <div className="outline-host" ref={setOutlineHost} />}
+            {(section === "library" || showWelcome) && <>
             <div className="side-head">
-              资料库
+              <span title={filterLabel || "全部资料"}>{filterLabel || (showWelcome ? "资料库" : "全部资料")} · {shownDocs.length}</span>
               <button
                 className="icon-btn"
                 title="添加资料"
@@ -826,8 +912,13 @@ function App() {
                 )}
               </nav>
             )}
+            {!showWelcome && <div className="side-query">
+              <Icon name="search" size={14} />
+              <input type="search" aria-label="按文件名查找" placeholder={filterLabel ? "在当前范围搜文件名" : "搜文件名"} value={nameQuery} onChange={e => setNameQuery(e.target.value)} />
+            </div>}
             <div className="library">
-              {shelfDocs.map((d, index) => (
+              {!!shelfDocs.length && !shownDocs.length && <p className="empty-side">没有匹配的文件。<button className="link" onClick={() => setNameQuery("")}>清除搜索</button></p>}
+              {shownDocs.map((d, index) => (
                 <DocRow
                   key={d.id}
                   d={d}
@@ -848,12 +939,12 @@ function App() {
                   menu={(el) =>
                     setMenu(
                       menuAt(el, [
-                        ...(shelfDocs.length > 1
+                        ...(shownDocs.length > 1
                           ? [
                               { label: "上移", icon: "chevronU" as const, disabled: index === 0, onClick: () => void moveDoc(d.id, index - 1) },
-                              { label: "下移", icon: "chevronD" as const, disabled: index === shelfDocs.length - 1, onClick: () => void moveDoc(d.id, index + 1) },
+                              { label: "下移", icon: "chevronD" as const, disabled: index === shownDocs.length - 1, onClick: () => void moveDoc(d.id, index + 1) },
                               { label: "移到最前", disabled: index === 0, onClick: () => void moveDoc(d.id, 0) },
-                              { label: "移到最后", disabled: index === shelfDocs.length - 1, onClick: () => void moveDoc(d.id, shelfDocs.length) },
+                              { label: "移到最后", disabled: index === shelfDocs.length - 1, onClick: () => void moveDoc(d.id, shownDocs.length) },
                               "sep" as const,
                             ]
                           : []),
@@ -903,96 +994,20 @@ function App() {
                 </p>
               )}
             </div>
-            {docMeta && (
-              <>
-                <div className="side-tabs" role="group">
-                  <button aria-pressed={sideTab === "notes"} onClick={() => setSideTab("notes")}>
-                    批注 {docNotes.length || ""}
-                  </button>
-                  <button aria-pressed={sideTab === "exps"} onClick={() => setSideTab("exps")}>
-                    解释 {docExps.length || ""}
-                  </button>
-                  <span className="grow" />
-                  <button
-                    className="icon-btn"
-                    title={sideTab === "notes" ? "搜索、按颜色筛选批注" : "搜索解释"}
-                    onClick={() => setPalette({ q: "", kind: sideTab === "notes" ? "note" : "explanation" })}
-                  >
-                    <Icon name="search" size={14} />
-                  </button>
-                  <button
-                    className="icon-btn"
-                    title="导出本资料的笔记（Markdown）"
-                    disabled={!docNotes.length && !docExps.length}
-                    onClick={() => setDialog({ kind: "export", title: `《${docMeta.name.replace(/\.[^.]+$/, "")}》`, docs: [docMeta.id] })}
-                  >
-                    <Icon name="download" size={14} />
-                  </button>
-                </div>
-                <div className="side-list">
-                  {sideTab === "notes" ? (
-                    docNotes.length ? (
-                      docNotes.map((n) => (
-                        <button
-                          key={n.id}
-                          className="note-row"
-                          style={{ ["--hl" as any]: highlightColors[n.color] }}
-                          onClick={() => jump(n.doc, n.anchor.block)}
-                          onDoubleClick={() => setNote(n)}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            setMenu({
-                              x: e.clientX,
-                              y: e.clientY,
-                              items: [
-                                { label: "编辑批注", icon: "pen", onClick: () => setNote(n) },
-                                { label: "删除", icon: "trash", danger: true, onClick: () => void removeItem("annotations", n.id) },
-                              ],
-                            });
-                          }}
-                        >
-                          <q>{n.anchor.region ? `［第 ${n.anchor.region.page + 1} 页框选］${/^（第 \d+ 页框选区域/.test(n.anchor.quote) ? "" : n.anchor.quote}` : n.anchor.quote}</q>
-                          {n.note && <p>{n.note}</p>}
-                        </button>
-                      ))
-                    ) : (
-                      <p className="empty-side">选中原文后点色块即可高亮；双击列表项可编辑批注。</p>
-                    )
-                  ) : docExps.length ? (
-                    docExps.map((e) => (
-                      <button
-                        key={e.id}
-                        className={"note-row" + (e.stale ? " stale" : "")}
-                        style={{ ["--hl" as any]: e.parent ? "var(--rule-strong)" : "var(--cinnabar)" }}
-                        aria-current={e.id === expId}
-                        onClick={() => openExp(e.id)}
-                        onContextMenu={(ev) => {
-                          ev.preventDefault();
-                          setMenu({
-                            x: ev.clientX,
-                            y: ev.clientY,
-                            items: [{ label: "删除解释", icon: "trash", danger: true, onClick: () => void removeItem("explanations", e.id) }],
-                          });
-                        }}
-                      >
-                        <p style={{ marginTop: 0 }}>{e.draft.title}</p>
-                        <small>
-                          {e.parent ? "追问 · " : ""}
-                          {e.stale ? "已标记有误 · " : ""}
-                          {new Date(e.created).toLocaleDateString("zh-CN")}
-                        </small>
-                      </button>
-                    ))
-                  ) : (
-                    <p className="empty-side">在原文中选中一句话并点“解释”，记录会出现在这里。</p>
-                  )}
-                </div>
-              </>
+            </>}
+            {section === "records" && doc && doc.id === docId && docMeta && (
+              <ReadingRecords key={doc.id} doc={doc} notes={docNotes} explanations={docExps} active={panel ? expId : ""}
+                locate={(block, page) => jump(doc.id, block, page)}
+                explain={openExp} edit={setNote} menu={setMenu}
+                remove={(kind, id) => void removeItem(kind, id)}
+                exportNotes={() => setDialog({ kind: "export", title: "《" + docMeta.name.replace(/\.[^.]+$/, "") + "》", docs: [doc.id] })}
+              />
             )}
           </aside>
         )}
 
         <main className="reader" ref={readerRoot} onMouseUp={(e) => captureSelection(e, readerRoot.current!)} onContextMenu={(e) => captureSelection(e, readerRoot.current!)}>
+          {activeFind && doc && doc.format !== "pdf" && <FindBar request={activeFind} doc={doc} />}
           {showWelcome ? (
             <Welcome open={() => void importDocs(null)} />
           ) : !doc ? (
@@ -1001,18 +1016,20 @@ function App() {
             </div>
           ) : doc.format === "pdf" ? (
             <Pdf
-              key={doc.id}
+              key={doc.id + restoreVersion}
+              find={activeFind}
+              hasOcr={state.components.ocr}
               doc={doc}
               annotations={docNotes}
               onNote={setNote}
               onOverview={(b) => void showOverview(b)}
               onDoc={(d) => {
-                setDoc(d);
+                setDoc((current) => current?.id === d.id ? d : current);
                 void refresh();
               }}
               onStatus={setReaderStatus}
-              outlineOpen={outlineOpen}
-              setOutlineOpen={setOutlineOpen}
+              outlineHost={outlineHost}
+              onFind={openFind}
               framing={framing}
               setFraming={setFraming}
               regionActive={!!sel?.target.anchor.region}
@@ -1030,8 +1047,8 @@ function App() {
               annotations={docNotes}
               explanations={docExps}
               scrollRef={textScroll}
-              outlineOpen={outlineOpen}
-              setOutlineOpen={setOutlineOpen}
+              outlineHost={outlineHost}
+              onFind={openFind}
               prefs={prefs}
               setPrefs={setPrefsState}
               onOverview={(b) => void showOverview(b)}
@@ -1197,7 +1214,7 @@ function App() {
             if (h.kind === "explanation" && h.id) {
               if (h.doc !== docId) jump(h.doc, h.block);
               openExp(h.id);
-            } else jump(h.doc, h.block);
+            } else jump(h.doc, h.block, h.page);
           }}
         />
       )}
@@ -1326,6 +1343,7 @@ function DocRow({ d, active, open, menu, drag }: { d: DocMeta; active: boolean; 
       onDragEnd={drag.end}
       onClick={open}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
         if (e.key === "Enter") open();
         else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
           e.preventDefault();
@@ -1456,9 +1474,9 @@ function Welcome({ open }: { open: () => void }) {
   return (
     <div className="welcome">
       <div className="welcome-inner">
-        <h1>读原著，不再卡在省略处</h1>
+        <h1>打开一份资料，开始阅读</h1>
         <p className="lede">
-          教材常常默认你知道某个前提、记得某一步推导。打开一本书，选中读不懂的句子，Subaudi 会在页边补上作者没写出的部分，再带你回到原句。
+          资料和阅读进度保存在这台电脑上。打开文件时会将副本加入资料库，原文件保持不变。
         </p>
         <button className="drop-target" onClick={open}>
           <Icon name="plus" size={28} />
@@ -1469,13 +1487,13 @@ function Welcome({ open }: { open: () => void }) {
         </button>
         <ul className="steps">
           <li>
-            <b>选中</b>划选任意词句，或按 {mod}+F 搜索原文
+            <b>找原文</b>从左侧“导航”跳到章节，或按 {mod}+F 查找关键词。
           </li>
           <li>
-            <b>解释</b>补上前提、步骤和适用条件，并标出依据
+            <b>读到难处</b>选中一句话写批注。配置 AI 后，还能在页边提问。
           </li>
           <li>
-            <b>追问</b>在解释里继续划选，层层深入
+            <b>回顾重点</b>打开左侧“记录”，按原文顺序回看高亮、批注和解释。
           </li>
         </ul>
       </div>

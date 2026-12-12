@@ -161,9 +161,28 @@ export function Scrim({
   top?: boolean;
   label: string;
 }) {
+  const dialog = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const root = dialog.current;
+    if (root && !root.contains(document.activeElement))
+      (root.querySelector<HTMLElement>("input:enabled,textarea:enabled,button:enabled") ?? root).focus();
+  }, []);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      const root = dialog.current;
+      if (!root || Array.from(document.querySelectorAll(".scrim")).at(-1) !== root || e.defaultPrevented || e.isComposing) return;
+      if (e.key === "Tab") {
+        const fields = Array.from(root.querySelectorAll<HTMLElement>(
+          'button:enabled, input:enabled, textarea:enabled, select:enabled, a[href], [tabindex="0"]'
+        )).filter(el => el.getClientRects().length && el.tabIndex >= 0);
+        const first = fields[0] ?? root, last = fields.at(-1) ?? root;
+        if (!root.contains(document.activeElement) || document.activeElement === (e.shiftKey ? first : last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
+      }
       if (e.key === "Escape") {
+        e.preventDefault();
         e.stopPropagation();
         onClose();
       }
@@ -174,6 +193,8 @@ export function Scrim({
   return (
     <div
       className={"scrim" + (top ? " top" : "")}
+      ref={dialog}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={label}

@@ -92,8 +92,37 @@ await page.evaluate(() => {
 await page.waitForSelector(".selbar");
 await page.click(".selbar .swatch >> nth=1");
 await page.waitForTimeout(500);
-await page.click(".side-tabs button >> nth=0");
+await page.locator(".reader-sections").getByText("记录", {exact:true}).click();
+await page.waitForSelector(".record-entry");
+const recordCount = await page.locator(".record-entry").count();
+if (recordCount < 2) throw Error("expected both highlight and explanation");
+await page.locator(".side-tabs button").nth(1).click();
+if (await page.locator(".record-entry").count() !== 1) throw Error("wrong highlight count");
+await page.locator(".side-query input").fill("no-such-record");
+await page.waitForSelector(".side-list .empty-side");
+await page.locator(".side-query input").fill("");
+await page.locator(".side-tabs button").first().click();
 await shot("11-highlight-sidebar");
+await page.locator(".side-tabs button").last().click();
+await page.locator(".note-row").first().click();
+await page.waitForSelector(".block.located");
+await page.setViewportSize({width: 960, height: 650});
+await shot("11b-narrow");
+if (await page.evaluate(() => {
+  const mark = document.querySelector(".has-exp");
+  return !mark || mark.getBoundingClientRect().left < mark.closest(".scroll").getBoundingClientRect().left;
+})) throw Error("explanation indicator clipped");
+if (await page.evaluate(() => Array.from(document.querySelectorAll(".search-trigger span, .tab-switch button")).some(el => {
+  const text = Array.from(el.childNodes).find(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
+  const range = document.createRange();
+  range.selectNodeContents(text);
+  return range.getClientRects().length > 1;
+}))) throw Error("titlebar action wrapped");
+if (await page.evaluate(() => [".reader-bar",".side-tabs",".titlebar",".sidebar"].some(selector => {
+  const el = document.querySelector(selector);
+  return el.scrollWidth > el.clientWidth + 1;
+}))) throw Error("narrow reader overflow");
+await page.setViewportSize({width: 1440, height: 900});
 // overview
 await page.click(".reader-bar .btn:has-text('导读')");
 await page.waitForSelector(".overview-route", { timeout: 15000 });
@@ -106,18 +135,30 @@ await page.waitForTimeout(600);
 await shot("13-palette");
 await page.keyboard.press("Escape");
 // pdf
+await page.locator(".reader-sections").getByText("资料库", {exact:true}).click();
+await page.locator(".side-query input").fill("数字与扫描");
+if (await page.locator(".doc-row").count() !== 1) throw Error("wrong filename filter");
+await page.locator(".side-query input").fill("");
 await page.click(".doc-row:has-text('数字与扫描混合')");
 await page.waitForSelector(".pdf-page canvas", { timeout: 20000 });
 await page.waitForTimeout(1500);
 await shot("14-pdf");
+await page.locator(".reader-sections").getByText("导航", {exact:true}).click();
+await page.getByText("书签", {exact:true}).click();
+await page.locator(".add-mark").click();
+await page.waitForSelector(".bookmark-row");
+await shot("14b-bookmarks");
+await page.locator(".reader-sections").getByText("资料库", {exact:true}).click();
 await page.click(".reader-bar .icon-btn[title='更多']");
 await shot("15-pdf-menu");
 await page.keyboard.press("Escape");
 // pptx
 await page.click(".doc-row:has-text('幻灯片示例')");
 await page.waitForSelector(".slide-mark", { timeout: 10000 }).catch(() => {});
-await page.click(".reader-bar .icon-btn[title='目录']").catch(() => {});
+await page.locator(".reader-sections").getByText("导航", {exact:true}).click();
+await page.waitForSelector(".sidebar .outline");
 await shot("16-pptx-outline");
+await page.locator(".reader-sections").getByText("资料库", {exact:true}).click();
 // themes
 await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
 await page.click(".doc-row:has-text('入门教材')");

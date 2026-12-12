@@ -1,6 +1,6 @@
 {
   "name": "subaudi",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "Local-first textbook reader",
@@ -18,6 +18,8 @@
     "check": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "ui": "npm run build && node scripts/ui-smoke.mjs",
+    "pack:reader": "npm run build && electron-builder --config scripts/reader.cjs --win dir",
+    "dist:reader": "npm run build && electron-builder --config scripts/reader.cjs --win portable",
     "pack": "npm run build && electron-builder --win dir",
     "dist": "npm run build && electron-builder --win portable",
     "release": "node scripts/release.mjs",

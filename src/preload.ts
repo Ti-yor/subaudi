@@ -30,6 +30,8 @@ const api: API = {
   open: invoke("open"),
   importPaths: invoke("import-paths"),
   pathFor: (file) => webUtils.getPathForFile(file),
+  launchFiles: invoke("launch-files"),
+  launchReady: listen("launch-ready"),
   pdf: invoke("pdf"),
   index: invoke("index"),
   explain: invoke("explain"),
