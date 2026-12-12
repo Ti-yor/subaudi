@@ -27,7 +27,7 @@ import { inspectFile, restoreAttachment } from "./core/attachments";
 import { readPdfChunk } from "./core/pdfRead";
 import { Store } from "./storage/store";
 import { hash, verifyAnchor, Flights, estimateTokens } from "./core/primitives";
-import { markdownText } from "./core/markdown";
+import { markdownText, splitMarkdownBlocks } from "./core/markdown";
 import { teachingPackage, NOT_CACHED } from "./core/teaching";
 import { recoverDraft, salvage, trySalvage } from "./core/salvage";
 import { LineWorker, type WorkerCommand } from "./core/worker";
@@ -386,6 +386,7 @@ function decodeText(data: Buffer) {
     return new TextDecoder("gb18030").decode(data);
   }
 }
+
 async function importFile(file: string, ref: boolean): Promise<Doc> {
   const format = path.extname(file).slice(1).toLowerCase();
   if (!FORMATS.includes(format))
@@ -416,9 +417,8 @@ async function importFile(file: string, ref: boolean): Promise<Doc> {
       { timeout: 10 * 60_000 },
     ));
   } else {
-    blocks = decodeText(data!)
-      .replace(/\r\n?/g, "\n")
-      .split(/\n\s*\n/)
+    const content = decodeText(data!).replace(/\r\n?/g, "\n");
+    blocks = (format === "md" ? splitMarkdownBlocks(content) : content.split(/\n\s*\n/))
       .filter((t) => t.trim())
       .map((text, i) => ({
         id: "b" + i,

@@ -208,7 +208,23 @@ test("简单合格解释只调用一次", async () => {
   });
   assert.equal(calls, 1);
 });
-import { markdownText } from "../src/core/markdown";
+import { markdownText, splitMarkdownBlocks } from "../src/core/markdown";
+
+test("Markdown import preserves blank lines inside fenced code only", () => {
+  for (const code of [
+    "~~~python\nx = 1\n\nprint(x)\n~~~",
+    "```c\nint x;\n  \n\nint y;\n```",
+    "````\n```\n\n~~~\n\nmore\n````",
+  ]) {
+    assert.deepEqual(splitMarkdownBlocks("A\n\nB\n\n" + code + "\n\nC"), ["A", "B", code, "C"]);
+  }
+});
+
+test("An unclosed Markdown fence extends to the end of the document", () => {
+  const code = "~~~\none\n\ntwo";
+  assert.deepEqual(splitMarkdownBlocks(code), [code]);
+});
+
 test("Markdown 锚点使用相同安全DOM的可见文本，跨格式与Unicode不漂移", () => {
   const text = markdownText("含 **粗体**、*斜体* 和 🧭 的条件。");
   assert.equal(text, "含 粗体、斜体 和 🧭 的条件。");
