@@ -65,8 +65,10 @@
 
 ## 截图
 
-| 选中文字后的工具条 | 带具体问题提问 |
+| PDF 缩略图导航 | 文内查找（`Ctrl+F`） |
 | --- | --- |
+| ![从左侧缩略图跳转到 PDF 页面](docs/images/pdf-thumbnails.png) | ![查找“独立”，正文中高亮匹配位置](docs/images/find.png) |
+| **选中文字后的工具条** | **带具体问题提问** |
 | ![选区工具条](docs/images/selection.png) | ![提问](docs/images/ask.png) |
 | **导读** | **依据与关键论断** |
 | ![导读](docs/images/overview.png) | ![依据](docs/images/sources.png) |
@@ -79,6 +81,8 @@
 
 - 系统要求：Windows 10 / 11，64 位
 - 发布包暂未签名，Windows 可能提示“已保护你的电脑”，点 **更多信息 → 仍要运行**
+
+**Markdown 导入修复（0.4.0 发布后）**：`main` 分支已修复代码块遇到空行被截断的问题。0.4.0 发布包尚未包含此修复。已导入的资料会沿用原记录，详见[使用手册中的处理方法](docs/USER-GUIDE.md#markdown-代码块中的空行)。
 
 ## 快速开始
 
@@ -273,5 +277,7 @@ Subaudi 以 [GNU Affero 通用公共许可证 3.0 或更高版本（AGPL-3.0-or-
 - 其余组件均为宽松许可证（MIT、BSD、Apache-2.0、ISC、MPL-2.0、PSF 等），另有 GEOS（LGPL-2.1-or-later，以动态库形式随文字识别组件分发）。
 
 ## 致谢
+
+感谢 [@Lin3877](https://github.com/Lin3877) 在 [PR #1](https://github.com/Ti-yor/subaudi/pull/1) 中修复 Markdown 代码块遇到空行被截断的问题，并在 Windows 11 上用 C 和 Python 示例验证了修复。
 
 Subaudi 建立在这些开源项目之上：[Anki](https://github.com/ankitects/anki)、[FSRS](https://github.com/open-spaced-repetition)、[PDF.js](https://github.com/mozilla/pdf.js)、[pypdfium2](https://github.com/pypdfium2-team/pypdfium2)、[RapidOCR](https://github.com/RapidAI/RapidOCR)、[ONNX Runtime](https://github.com/microsoft/onnxruntime)、[Electron](https://www.electronjs.org/)、[React](https://react.dev/)、[pdf-lib](https://github.com/Hopding/pdf-lib)、[olefile](https://github.com/decalage2/olefile)、[SearXNG](https://github.com/searxng/searxng)。
