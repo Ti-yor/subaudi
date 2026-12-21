@@ -77,8 +77,9 @@ export function Pdf({
   const saved = useRef(getPosition(doc.id)).current;
   const [page, setPage] = useState(Math.max(1, Math.round(saved?.page ?? 1))),
     [pageInput, setPageInput] = useState(String(page));
+  // A cross-document jump can arrive while PDF.js is loading. Re-renders
+  // (e.g. a sidebar resize) must not overwrite its page with the saved one.
   const requestedPage = useRef(page);
-  requestedPage.current = page;
   const [count, setCount] = useState(0),
     [scale, setScale] = useState(saved?.scale && saved.scale > 0 ? saved.scale : 1),
     [fit, setFit] = useState<"width" | "page" | "manual">(
@@ -289,7 +290,7 @@ export function Pdf({
     // First load: return to the exact spot inside the page, not just the page.
     if (!restored.current) {
       restored.current = true;
-      go(page, false, scrollAnchor.current.fraction);
+      go(requestedPage.current, false, scrollAnchor.current.fraction);
     } else go(page, false, scrollAnchor.current.fraction);
   }, [count, mode]);
   useEffect(() => {
@@ -469,10 +470,10 @@ export function Pdf({
       const p = await loading.promise;
       if (stopped) return;
       pdf.current = p;
-      const initial = Math.min(Math.max(requestedPage.current, 1), p.numPages);
-      setPage(initial);
       const first = await p.getPage(1);
       if (stopped) return;
+      const initial = Math.min(Math.max(requestedPage.current, 1), p.numPages);
+      setPage(initial);
       opened = true;
       const viewport = first.getViewport({ scale: 1 });
       setBase([viewport.width, viewport.height]);

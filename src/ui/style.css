@@ -1251,6 +1251,71 @@ kbd {
   border-left: 1px solid var(--rule);
   position: relative;
 }
+/* Keep the explanation draft mounted while looking up a passage. */
+.linked-panel + .margin { display: none; }
+.linked-panel { min-width: 0; overflow-wrap: anywhere; }
+.linked-panel .margin-head { gap: 8px; }
+.linked-panel strong { flex: 1; font-size: 14px; }
+.linked-panel .margin-head span, .linked-panel small { font-size: 12px; color: var(--ink-2); font-weight: 400; }
+.linked-panel form, .linked-nav { display: flex; gap: 8px; }
+.linked-panel form { padding: 16px 16px 10px; }
+.linked-panel form input {
+  min-width: 0;
+  flex: 1;
+  padding: 7px 10px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-md);
+  color: var(--ink);
+  background: var(--paper);
+  font: inherit;
+}
+.linked-sources { padding: 0 16px 12px; border-bottom: 1px solid var(--rule); font-size: 13px; }
+.linked-sources summary { cursor: pointer; color: var(--accent); }
+.linked-sources div { max-height: 22vh; overflow: auto; margin-top: 8px; }
+.linked-sources label { display: flex; align-items: center; gap: 6px; padding: 5px 0; cursor: pointer; }
+.linked-sources input { accent-color: var(--accent); }
+.linked-body { flex: 1; overflow: auto; padding: 0 16px 18px; }
+.linked-panel h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 15px;
+  margin: 20px 0 10px;
+}
+.linked-panel h3 small { max-width: 53%; text-align: right; }
+.linked-panel p, .linked-panel footer { color: var(--ink-2); font-size: 13px; line-height: 1.65; }
+.linked-panel footer { border-top: 1px solid var(--rule); padding: 10px 16px; font-size: 12px; }
+.linked-hit {
+  display: block;
+  text-align: left;
+  width: 100%;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--paper);
+  padding: 12px;
+  margin-bottom: 8px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.linked-hit:hover { border-color: var(--accent); background: var(--accent-soft); }
+.linked-hit span { display: flex; gap: 8px; margin-bottom: 5px; font-size: 12px; color: var(--accent); }
+.linked-hit b { flex: 1; }
+.linked-panel mark { color: var(--ink); background: var(--hl-yellow); }
+.linked-preview { padding-top: 12px; }
+.linked-preview h3 { margin: 12px 0 4px; }
+.linked-text {
+  user-select: text;
+  max-height: 43vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  font: 16px/1.85 var(--read-font);
+  margin: 14px 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--accent);
+}
+.linked-nav { justify-content: space-between; margin-bottom: 18px; }
+
 .margin-head {
   flex: 0 0 40px;
   display: flex;

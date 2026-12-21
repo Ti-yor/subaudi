@@ -315,6 +315,7 @@ export interface API {
   overview(doc: string, block: string): Promise<OverviewType>;
   state(): Promise<State>;
   doc(id: string): Promise<Doc>;
+  linkedBlocks(id: string): Promise<Pick<Block, "id" | "page" | "locator" | "text">[]>;
   /** Literal search over source text, annotations and explanations. An empty query lists notes/explanations. */
   find(query: string, options?: FindOptions): Promise<SearchHit[]>;
   /** Collections (课程/书架) and per-document collections and tags. `create` returns the new id. */
