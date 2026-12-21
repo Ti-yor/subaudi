@@ -10,6 +10,11 @@ const listen = (channel: string) => (cb: (v: any) => void) => {
   return () => void ipcRenderer.removeListener(channel, fn);
 };
 const api: API = {
+  saveMistake: invoke("save-mistake"),
+  generatePractice: invoke("generate-practice"),
+  cancelPractice: invoke("cancel-practice"),
+  removeMistake: invoke("remove-mistake"),
+  practiceBlocks: invoke("practice-blocks"),
   anki: invoke("anki"),
   remove: invoke("remove"),
   annotate: invoke("annotate"),

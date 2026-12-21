@@ -204,6 +204,26 @@ export const Annotation = z
   })
   .strict();
 export type AnnotationType = z.infer<typeof Annotation>;
+export const PracticeLevel = z.enum(["基础巩固", "同等难度", "进阶挑战"]);
+export type PracticeLevelType = z.infer<typeof PracticeLevel>;
+export const VariantContent = z.object({
+  question: z.string().trim().min(4).max(4000),
+  answer: z.string().trim().min(1).max(1500),
+  explanation: z.string().trim().min(1).max(4000),
+}).strict();
+export const Mistake = z.object({
+  id,
+  question: z.string().trim().min(1).max(6000),
+  topic: z.string().trim().max(80),
+  note: z.string().max(10000),
+  mastered: z.boolean(),
+  generated: z.boolean().optional(),
+  variant: VariantContent.extend({ level: PracticeLevel }).optional(),
+  created: z.string().max(40),
+  source: z.object({ doc: id, block: id, page: z.number().int().nonnegative().optional() }).strict().optional(),
+}).strict();
+export type MistakeType = z.infer<typeof Mistake>;
+export type PracticeBlock = Pick<Block, "id" | "page" | "text" | "locator">;
 export const Request = z
   .object({
     anchor: Anchor,
@@ -293,6 +313,7 @@ export type CollectionCommand =
   | { op: "assign"; docs: string[]; collection: string; add: boolean }
   | { op: "shelve"; doc: string; collections: string[]; tags: string[] };
 export type State = {
+  mistakes: MistakeType[];
   components: { ocr: boolean; anki: boolean };
   annotations: AnnotationType[];
   collections: CollectionType[];
@@ -304,6 +325,11 @@ export type State = {
   session: Record<string, unknown>;
 };
 export interface API {
+  generatePractice(id: string, level: PracticeLevelType, request: string): Promise<void>;
+  cancelPractice(request: string): Promise<void>;
+  saveMistake(item: MistakeType): Promise<void>;
+  removeMistake(id: string): Promise<void>;
+  practiceBlocks(id: string): Promise<PracticeBlock[]>;
   anki(request: import("./anki-contracts").AnkiCommand): Promise<any>;
   remove(kind: "docs" | "explanations" | "annotations", id: string): Promise<void>;
   annotate(annotation: AnnotationType): Promise<void>;

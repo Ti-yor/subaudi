@@ -1,0 +1,31 @@
+[
+  {
+    "question": "已知 f(x) = (2x + 1)^3，求 f'(x)。",
+    "topic": "链式法则",
+    "level": "同等难度",
+    "criteria": ["保留内外层求导", "提供足够的条件", "答案包含内层导数因子"],
+    "example": {
+      "question": "设 g(x) = (3x − 2)^4，求 g'(x)。",
+      "answer": "g'(x) = 12(3x − 2)^3",
+      "explanation": "先对外层四次幂求导，得到 4(3x − 2)^3。内层 3x − 2 的导数是 3，二者相乘得到结果。"
+    }
+  },
+  {
+    "question": "下列 C 语言代码输出什么？\nint s=0; for (int i=1;i<=4;i++) s+=i; printf(\"%d\", s);",
+    "topic": "循环累加",
+    "level": "进阶挑战",
+    "criteria": ["仍考查循环累加", "增加一个判断条件", "输出与程序逻辑一致"],
+    "example": {
+      "question": "写出以下 C 程序片段的输出。\nint s=0;\nfor (int i=1;i<=6;i++) if(i%2==0) s+=i;\nprintf(\"%d\",s);",
+      "answer": "12",
+      "explanation": "仅将偶数 2、4、6 加入 s，和为 12。"
+    }
+  },
+  {
+    "question": "根据上图，求阴影部分的面积。",
+    "topic": "",
+    "level": "基础巩固",
+    "criteria": ["图形未附上时不能虚构条件"],
+    "example": { "unavailable": true }
+  }
+]

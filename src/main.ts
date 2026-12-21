@@ -23,6 +23,7 @@ import path from "node:path";
 import { z } from "zod";
 import { copyFile, mkdir, rename, writeFile } from "node:fs/promises";
 import { mergeReading } from "./core/readingBackup";
+import { practiceInput, readVariant } from "./core/variants";
 import { inspectFile, restoreAttachment } from "./core/attachments";
 import { readPdfChunk } from "./core/pdfRead";
 import { Store } from "./storage/store";
@@ -39,6 +40,9 @@ import {
   Draft,
   Diagnosis,
   Annotation,
+  Mistake,
+  PracticeLevel,
+  type MistakeType,
   Collection,
   type AnnotationType,
   type CollectionType,
@@ -1110,6 +1114,7 @@ if (primary) app.whenReady().then(async () => {
   };
   on("state", () => {
     return {
+      mistakes: store.all("mistakes"),
       components,
       annotations: store.all("annotations"),
       collections: collections(),
@@ -1305,6 +1310,57 @@ if (primary) app.whenReady().then(async () => {
     const file = regionPath(z.string().parse(id));
     if (!existsSync(file)) throw Error("截图已丢失");
     return "data:image/png;base64," + readFileSync(file).toString("base64");
+  });
+  on("save-mistake", (value: unknown) => {
+    const item = Mistake.parse(value);
+    const previous = store.get<MistakeType>("mistakes", item.id);
+    // Only a completed model call can attach a variant. Ordinary edits preserve
+    // the latest one unless the underlying question or topic changed.
+    item.variant = previous?.question === item.question && previous.topic === item.topic ? previous.variant : undefined;
+    store.put("mistakes", item.id, item);
+  });
+  let practiceJob: { request: string; controller: AbortController } | undefined;
+  on("cancel-practice", (value: unknown) => {
+    if (practiceJob && practiceJob.request === z.string().uuid().parse(value)) practiceJob.controller.abort();
+  });
+  on("generate-practice", async (rawId: unknown, rawLevel: unknown, token: unknown) => {
+    const id = Mistake.shape.id.parse(rawId);
+    const level = PracticeLevel.parse(rawLevel);
+    const request = z.string().uuid().parse(token);
+    if (practiceJob) throw Error("上一道练习还在生成中，请稍候。");
+    const item = store.get<MistakeType>("mistakes", id);
+    if (!item) throw Error("错题已移除。");
+    const cfg = settings();
+    requireCloud(cfg, item.source ? getDoc(item.source.doc) : undefined);
+    const input = practiceInput(item, level);
+    const system = prompt("practice");
+    const model = new DeepSeek(key(cfg), cfg.model, cfg);
+    const settle = reserve("practice", system, input, cfg);
+    const controller = new AbortController();
+    practiceJob = { request, controller };
+    controllers.add(controller);
+    try {
+      const result = await model.call(system, input, controller.signal, settle);
+      if (controller.signal.aborted) throw Error("已停止出题，费用可能已产生。");
+      const variant = readVariant(result, item, level);
+      const latest = store.get<MistakeType>("mistakes", id);
+      if (!latest || latest.question !== item.question || latest.topic !== item.topic)
+        throw Error("原题已更改或移除，本次练习未保存。");
+      store.put("mistakes", id, { ...latest, variant });
+    } finally {
+      controllers.delete(controller);
+      practiceJob = undefined;
+    }
+  });
+  on("remove-mistake", (value: unknown) => {
+    store.remove("mistakes", Mistake.shape.id.parse(value));
+  });
+  // Omit image payloads. The renderer inspects one local document at a time.
+  on("practice-blocks", (value: unknown) => {
+    const d = getDoc(z.string().min(1).max(100).parse(value));
+    return d.blocks.filter(b => b.kind !== "image" && b.kind !== "heading").map(b => ({
+      id: b.id, page: b.page, locator: b.locator, text: b.readingText || b.text,
+    }));
   });
   on("annotate", (value: unknown) => {
     const note = Annotation.parse(value),
@@ -1617,6 +1673,7 @@ if (primary) app.whenReady().then(async () => {
         documents: z.array(z.unknown()).max(5000),
         explanations: z.array(z.unknown()).max(100000).default([]),
         annotations: z.array(z.unknown()).max(1000000).optional(),
+        mistakes: z.array(z.unknown()).max(100000).optional(),
         collections: z.array(z.unknown()).max(10000).optional(),
         shelves: z.array(z.unknown()).max(20000).optional(),
       })
@@ -1641,6 +1698,7 @@ if (primary) app.whenReady().then(async () => {
       return { ...e, draft: recovered.draft };
     });
     const [annotations, badNotes] = each(exported.annotations ?? [], (v) => Annotation.parse(v));
+    const [mistakes, badMistakes] = each(exported.mistakes ?? [], v => Mistake.parse(v));
     const [groups] = each(exported.collections ?? [], (v) => Collection.parse(v));
     const [shelves] = each(exported.shelves ?? [], (v) =>
       z.object({ doc: z.string(), collections: z.array(z.string()).max(200), tags: z.array(z.string()).max(100) }).parse(v),
@@ -1675,6 +1733,8 @@ if (primary) app.whenReady().then(async () => {
     }
     for (const e of explanations)
       if (!store.get("explanations", e.id)) store.put("explanations", e.id, e);
+    for (const item of mistakes)
+      if (!store.get("mistakes", item.id)) store.put("mistakes", item.id, item);
     for (const note of annotations)
       if (!store.get("annotations", note.id) && store.get("docs", note.doc))
         store.put("annotations", note.id, note);
@@ -1700,6 +1760,7 @@ if (primary) app.whenReady().then(async () => {
       badDocs && `${badDocs} 份资料`,
       badExplanations && `${badExplanations} 条解释`,
       badNotes && `${badNotes} 条批注`,
+      badMistakes && `${badMistakes} 道错题`,
     ].filter(Boolean);
     stage(
       `已恢复 ${documents.length} 份资料与 ${explanations.length} 条解释` +
@@ -1742,6 +1803,7 @@ if (primary) app.whenReady().then(async () => {
         explanations,
         usage: store.all("usage"),
         annotations,
+        mistakes: store.all("mistakes"),
         collections: store.all("collections"),
         shelves: store.db
           .prepare("SELECT id,value FROM records WHERE kind='shelf'")

@@ -22,6 +22,7 @@ import { Pdf, type ReaderStatus } from "./Pdf";
 import { TextDoc } from "./TextDoc";
 import { Margin, type Failure, type Target } from "./Margin";
 import { ReadingRecords } from "./ReadingRecords";
+import { MistakeBook } from "./MistakeBook";
 import { FindBar, type FindRequest } from "./FindBar";
 import { Palette, type Command } from "./Palette";
 import { SettingsDialog, type ReadingPrefs, type SettingsTab } from "./Settings";
@@ -92,6 +93,7 @@ function App() {
   const [overview, setOverview] = useState<OverviewType | null>(null);
   const [sel, setSel] = useState<Sel | null>(null);
   const [note, setNote] = useState<AnnotationType | null>(null);
+  const [mistake, setMistake] = useState<React.ComponentProps<typeof MistakeBook>["seed"] | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [previousId, setPreviousId] = useState("");
   const previous = state?.docs.find(d => d.id === previousId);
@@ -679,6 +681,7 @@ function App() {
       icon: "download",
       run: () => setDialog({ kind: "export", title: filterLabel ? `“${filterLabel}”中的 ${shelfDocs.length} 份资料` : `全部 ${state?.docs.length ?? 0} 份资料`, docs: shelfDocs.map((d) => d.id) }),
     },
+    { id: "mistakes", label: "打开错题集 · 找同类题", icon: "book", run: () => setMistake({ question: "" }) },
     { id: "browse-notes", label: "浏览批注…", icon: "pen", run: () => setPalette({ q: "", kind: "note" }) },
     { id: "browse-exps", label: "浏览解释…", icon: "spark", run: () => setPalette({ q: "", kind: "explanation" }) },
     { id: "new-shelf", label: "新建分组…", icon: "folder", run: () => newCollection() },
@@ -764,6 +767,7 @@ function App() {
             <span>搜索与命令</span>
             <kbd>{mod}+K</kbd>
           </button>
+          <button className="btn ghost" title="打开错题集" onClick={() => setMistake({ question: "" })}>错题集</button>
           {state.components.anki && <div className="tab-switch" role="group" aria-label="视图">
             <button aria-pressed={view === "read"} onClick={() => setView("read")}>
               <Icon name="book" size={15} />
@@ -974,7 +978,7 @@ function App() {
                             if (
                               await confirmAction({
                                 title: `移除《${d.name}》？`,
-                                body: "相关的批注和解释也会一并删除。你电脑上的原文件不受影响。",
+                                body: "相关的批注和解释也会一并删除。已存入错题集的题干和订正会保留。你电脑上的原文件不受影响。",
                                 confirm: "移除",
                                 danger: true,
                               })
@@ -1126,6 +1130,9 @@ function App() {
       {sel && view === "read" && (
         <div
           className="selbar"
+          ref={bar => {
+            if (bar) bar.style.left = Math.max(8, Math.min(sel.x - bar.offsetWidth / 2, innerWidth - bar.offsetWidth - 8)) + "px";
+          }}
           role="toolbar"
           aria-label="选区操作"
           style={{ left: Math.max(8, Math.min(sel.x - 170, innerWidth - 348)), top: sel.below ? sel.y : undefined, bottom: sel.below ? undefined : innerHeight - sel.y }}
@@ -1158,6 +1165,14 @@ function App() {
               <button title="添加批注" onClick={() => void annotate(sel.target, "yellow", true)}>
                 <Icon name="pen" size={15} />
               </button>
+              {!sel.target.anchor.region && <button title="把选中的题目加入错题集" onClick={() => {
+                const { doc: id, block, quote, segments } = sel.target.anchor;
+                if (quote.trim().length > 6000) return toast("题干超过 6000 字，请缩小选区");
+                setMistake({ question: quote.trim(), source: { doc: id, block,
+                  page: segments?.[0]?.pageIndex ?? doc?.blocks.find(b => b.id === block)?.page } });
+                setSel(null);
+                getSelection()?.removeAllRanges();
+              }}>记错题</button>}
             </>
           )}
           {sel.target.anchor.region && (
@@ -1264,6 +1279,8 @@ function App() {
           }}
         />
       )}
+      {mistake && <MistakeBook seed={mistake} state={state} close={() => setMistake(null)}
+        refresh={refresh} jump={jump} configure={() => setSettingsTab("ai")} />}
       {settingsTab && (
         <SettingsDialog
           state={state}
