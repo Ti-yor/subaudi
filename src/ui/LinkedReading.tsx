@@ -39,7 +39,7 @@ export function LinkedReading({ doc, state, seed, close, jump }: {
         if (picker.current) picker.current.open = false;
         setSearch({ ...seed, quote: input.trim() });
       }}>
-        <input aria-label="查出处" autoFocus={!seed.quote} placeholder="划选正文，或输入关键词"
+        <input aria-label="查出处" autoFocus={!seed.quote} placeholder="关键词"
           value={input} onChange={e => setInput(e.target.value)} />
         <button type="submit" className="btn primary" disabled={!input.trim()}>查出处</button>
       </form>
@@ -64,9 +64,9 @@ export function LinkedReading({ doc, state, seed, close, jump }: {
         {search.quote ? (
           <Results current={doc.id} location={location} search={search}
             books={chosen} jump={jump} />
-        ) : <p>选中正文里的概念，试试同时查找前文和教材。点开结果，就能留在当前页读上下文。</p>}
+        ) : null}
       </div>
-      <footer>仅检索已提取的文字。扫描页需先识别，PDF 索引完成后可重新查找。</footer>
+      <footer>仅查已索引文字，扫描页需先识别。</footer>
     </aside>
   );
 }
@@ -112,10 +112,10 @@ function Results({ current, location, search, books, jump }: {
     <div ref={top} aria-live="polite">
       {!matches ? <p>正在查找原文…</p> : <>
         {matches.failed.length > 0 && <p role="alert">无法读取 {matches.failed.join("、")}，请重新查找。</p>}
-        <HitList title="前面怎么讲的" hint={location ? location + " 之前" : "仅查前文"}
-          hits={matches.prior} open={setPreview} empty="前文里没有找到，试试更短的关键词。" />
+        <HitList title="前文" hint={location ? location + " 之前" : "仅查前文"}
+          hits={matches.prior} open={setPreview} empty="未找到" />
         <HitList title="教材与笔记" hint={books.length + " 份资料"} hits={matches.related} open={setPreview}
-          empty={books.length ? "所选资料里没有找到，试试换一个词。" : "展开上方「对照资料」，勾选已导入的教材或笔记。"} />
+          empty={books.length ? "未找到" : "未选对照资料"} />
       </>}
     </div>
   );
@@ -163,7 +163,7 @@ function Preview({ hit, limit, back, jump }: { hit: LinkHit; limit?: ReadingPoin
     text.current.querySelector("mark")?.scrollIntoView({ block: "center" });
   }, [block]);
   return <div className="linked-preview">
-    <button className="btn ghost" onClick={back}>← 返回结果</button>
+    <button className="btn ghost" onClick={back}>← 返回</button>
     <h3>{hit.name}</h3>
     {!block ? <p>{failed ? "原文已变化或无法读取，请重新查找。" : "正在读取…"}</p> : <>
       <small>{label(block.locator)}</small>

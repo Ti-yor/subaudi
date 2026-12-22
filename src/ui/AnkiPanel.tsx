@@ -254,14 +254,14 @@ export function AnkiPanel({
                 }
               }),
           },
-          { label: "移动到牌组…", icon: "folder", onClick: () => setMoving(deck) },
+          { label: "移至牌组…", icon: "folder", onClick: () => setMoving(deck) },
           "sep",
           {
             label: "删除笔记",
             icon: "trash",
             danger: true,
             onClick: async () => {
-              if (!(await confirmAction({ title: "删除这条笔记？", body: "它生成的所有卡片和复习记录都会删除。删除前会自动备份卡片库。", confirm: "删除", danger: true })))
+              if (!(await confirmAction({ title: "删除这条笔记？", body: "同时删除关联卡片和复习记录。删除前自动备份卡片库。", confirm: "删除", danger: true })))
                 return;
               void run(async () => {
                 await api.anki({ op: "delete-note", id: c.id });
@@ -466,7 +466,7 @@ export function AnkiPanel({
                     { label: "导入/导出时包含复习进度", icon: "check", checked: scheduling, onClick: () => setScheduling(!scheduling) },
                     { label: "重命名牌组", icon: "pen", disabled: !deck, onClick: () => setRename(selected?.name ?? "") },
                     "sep",
-                    { label: "备份整个卡片库…", icon: "layers", onClick: () => void run(async () => (await api.anki({ op: "backup" })) && (clear(), await refresh(), toast("已备份"))) },
+                    { label: "备份卡片库…", icon: "layers", onClick: () => void run(async () => (await api.anki({ op: "backup" })) && (clear(), await refresh(), toast("已备份"))) },
                     { label: "打开卡片库文件夹", icon: "folder", onClick: () => void api.anki({ op: "folder" }) },
                   ],
                   "right",
@@ -521,11 +521,11 @@ export function AnkiPanel({
             <div className="generate">
               <h2>从资料制卡</h2>
               <p className="lede">
-                逐段梳理{doc ? `《${doc.name.replace(/\.[^.]+$/, "")}》` : "当前资料"}
-                的知识点，每个知识点生成至少一张问答卡，并附原文出处。中断后再次生成会跳过已完成的部分。
+                {doc ? `《${doc.name.replace(/\.[^.]+$/, "")}》` : "当前资料"}
+                每个知识点至少一张问答卡，附出处。中断后可继续。
               </p>
               {!doc ? (
-                <p className="hint">先在阅读视图中打开一份资料。</p>
+                <p className="hint">请先打开资料</p>
               ) : !canAsk ? (
                 <div className="callout info">
                   <Icon name="spark" />
@@ -533,7 +533,7 @@ export function AnkiPanel({
                     制卡需要 AI 服务。
                     <div className="actions">
                       <button className="btn" onClick={openSettings}>
-                        设置 AI 服务
+                        设置 AI
                       </button>
                     </div>
                   </div>
@@ -543,7 +543,7 @@ export function AnkiPanel({
                   <label className="field">
                     <span>放入牌组</span>
                     <input value={name} disabled={busy} onChange={(e) => setName(e.target.value)} />
-                    <small>不存在的牌组会自动创建；用 :: 分隔可建子牌组。</small>
+                    <small>新牌组自动创建，子牌组用 :: 分隔。</small>
                   </label>
                   <div style={{ display: "flex", gap: 8 }}>
                     <button
@@ -597,7 +597,7 @@ export function AnkiPanel({
                     void run(() => browse(0));
                   }}
                 >
-                  <input className="input" placeholder="搜索卡片（支持 Anki 语法）" value={query} onChange={(e) => setQuery(e.target.value)} />
+                  <input className="input" placeholder="搜索卡片" value={query} onChange={(e) => setQuery(e.target.value)} />
                   <button className="btn" disabled={busy}>
                     <Icon name="search" />
                   </button>
@@ -664,7 +664,7 @@ export function AnkiPanel({
                     {cardView(card)}
                   </>
                 ) : (
-                  <div className="study-done">选择左侧的卡片查看。</div>
+                  null
                 )}
               </div>
             </div>
@@ -729,13 +729,12 @@ export function AnkiPanel({
                     error ? null : <span className="spinner" />
                   ) : !status.decks.length || !selected?.count ? (
                     <>
-                      <h3>这里还没有卡片</h3>
-                      <p>导入 Anki 牌组（.apkg / .colpkg），或在“从资料制卡”里让 AI 为当前资料生成卡片。</p>
+                      <h3>暂无卡片</h3>
+                      <p>支持导入 .apkg 和 .colpkg</p>
                     </>
                   ) : review && remaining === 0 ? (
                     <>
-                      <h3>今天的复习完成了</h3>
-                      <p>明天再来。也可以去“浏览”里查看全部卡片。</p>
+                      <h3>今日复习完成</h3>
                     </>
                   ) : (
                     <button className="btn primary lg" disabled={busy || !deck} onClick={() => void run(next)}>

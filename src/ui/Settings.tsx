@@ -124,7 +124,7 @@ export function SettingsDialog({
                       type="password"
                       autoComplete="off"
                       spellCheck={false}
-                      placeholder={state.hasKey && s.baseUrl === state.settings.baseUrl ? "已保存 · 粘贴新 Key 可替换" : "粘贴你的 API Key"}
+                      placeholder={state.hasKey && s.baseUrl === state.settings.baseUrl ? "已保存，输入可替换" : ""}
                       value={secret}
                       onChange={(e) => {
                         setSecret(e.target.value);
@@ -143,7 +143,7 @@ export function SettingsDialog({
                     </small>
                   ) : (
                     <small>
-                      Key 由系统加密保存在本机，不会出现在界面或导出文件中。
+                      Key 在本机加密保存，不显示、不导出。
                       {state.hasKey && (
                         <>
                           {" "}
@@ -156,7 +156,7 @@ export function SettingsDialog({
                               toast("已移除 API Key");
                             }}
                           >
-                            移除已保存的 Key
+                            移除 Key
                           </a>
                         </>
                       )}
@@ -166,7 +166,7 @@ export function SettingsDialog({
                 <div className="grid-2">
                   <label className="field">
                     <span>模型</span>
-                    <input value={s.model} placeholder="服务商的模型 ID" onChange={(e) => set({ ...s, model: e.target.value })} />
+                    <input value={s.model} placeholder="模型 ID" onChange={(e) => set({ ...s, model: e.target.value })} />
                   </label>
                   <label className="field">
                     <span>服务地址</span>
@@ -181,16 +181,15 @@ export function SettingsDialog({
                   <span>关于我</span>
                   <textarea
                     value={s.reader}
-                    placeholder="例如：大二学生，学过微积分和线性代数，没学过实分析。希望能独立读懂证明。"
                     onChange={(e) => set({ ...s, reader: e.target.value })}
                   />
-                  <small>解释会以此为起点，决定哪些前置知识需要补讲。</small>
+                  <small>学习基础与目标，供 AI 调整解释深度。</small>
                 </label>
                 <label className="check">
                   <input type="checkbox" checked={s.cloud} onChange={(e) => set({ ...s, cloud: e.target.checked })} />
                   <span>
-                    启用 AI 解释
-                    <small>此开关也控制导读、制卡和 AI 出题。保存 Key 时会自动开启。</small>
+                    启用 AI
+                    <small>保存 Key 后自动开启。</small>
                   </span>
                 </label>
                 <details className="drill">
@@ -208,7 +207,7 @@ export function SettingsDialog({
                         <option value="openai">OpenAI Chat Completions</option>
                         <option value="anthropic">Anthropic Messages</option>
                       </select>
-                      <small>服务地址只填到版本路径，例如 …/v1，不要包含 /chat/completions。</small>
+                      <small>填至版本号（如 /v1），不含 /chat/completions。</small>
                     </label>
                     <label className="check">
                       <input
@@ -226,7 +225,7 @@ export function SettingsDialog({
                       <input type="checkbox" checked={s.vision} onChange={(e) => set({ ...s, vision: e.target.checked })} />
                       <span>
                         模型支持图片输入
-                        <small>开启后，在 PDF 上框选的图表或公式会以截图发送给模型解释。只有支持看图的模型才能开启（如 GPT-4o、Claude、Qwen-VL）；DeepSeek 的文字模型不支持。“仅本地”的资料不会发送截图。</small>
+                        <small>仅限支持图片的模型。解释 PDF 框选内容时会发送截图，「仅本地」资料除外。</small>
                       </span>
                     </label>
                     <label className="field">
@@ -245,7 +244,7 @@ export function SettingsDialog({
             {tab === "reading" && (
               <>
                 <h3>阅读</h3>
-                <p className="hint">对所有文字类资料生效；PDF 保持原版式。</p>
+                <p className="hint">仅适用于文字资料，PDF 版式不变。</p>
                 <div className="field">
                   <span>主题</span>
                 </div>
@@ -303,7 +302,7 @@ export function SettingsDialog({
             {tab === "usage" && (
               <>
                 <h3>用量</h3>
-                <p className="hint">按自然月统计 token。用量以服务商返回的数字为准；未返回时按估算值计。</p>
+                <p className="hint">按自然月统计。服务商未返回用量时采用估算值。</p>
                 <div className="usage-big">
                   <b>{formatTokens(state.usage.spent)}</b>
                   <span>
@@ -324,7 +323,7 @@ export function SettingsDialog({
                     value={s.budget}
                     onChange={(e) => set({ ...s, budget: Math.max(0, Math.round(+e.target.value || 0)) })}
                   />
-                  <small>达到上限后暂停新的 AI 请求，下月自动恢复。填 0 表示不限。</small>
+                  <small>达限后暂停新请求，下月恢复。0 表示不限。</small>
                 </label>
                 <table className="ledger">
                   <thead>
@@ -352,7 +351,7 @@ export function SettingsDialog({
                     {!state.usage.recent.length && (
                       <tr>
                         <td colSpan={4} style={{ color: "var(--ink-3)" }}>
-                          本月还没有 AI 请求。
+                          本月暂无请求
                         </td>
                       </tr>
                     )}
@@ -389,7 +388,7 @@ export function SettingsDialog({
                   <div className="row">
                     <div>
                       迁移备份
-                      <small>含原件和框选截图。请将 JSON 和同名 .files 文件夹一起复制，不含密钥和 Anki 卡片库。</small>
+                      <small>含原件和框选截图，不含密钥和 Anki 卡片库。须同时复制 JSON 和同名 .files 文件夹。</small>
                     </div>
                     <button className="btn" onClick={async () => {
                       try {

@@ -572,7 +572,7 @@ export function Pdf({
         return n;
       });
       onDoc(updated);
-      if (!quiet) toast(`第 ${pageIndex + 1} 页已识别，可以直接选取文字`);
+      if (!quiet) toast(`第 ${pageIndex + 1} 页已识别`);
       return true;
     } catch (e) {
       if (!quiet) toastError(e);
@@ -760,7 +760,7 @@ export function Pdf({
                   [
                     { label: "本页文字", icon: "text", onClick: () => setTranscript(true) },
                     {
-                      label: !hasOcr ? "文字识别需完整离线版" : block?.regions ? "本页已识别" : block?.text.trim() ? "重新识别本页文字" : "识别本页文字",
+                      label: !hasOcr ? "文字识别需完整离线版" : block?.regions ? "本页已识别" : block?.text.trim() ? "重新识别本页" : "识别本页",
                       icon: "scan",
                       disabled: !hasOcr || ocrBusy !== null || !!block?.regions,
                       onClick: () => void ocr(page - 1),
@@ -797,7 +797,7 @@ export function Pdf({
             ) : navigation === "chapters" ? (
               <div className="outline-items" key="chapters">
                 {outline.length ? renderOutline(outline) : (
-                  <p className="empty-side">这份 PDF 没有内置目录。<button className="link" onClick={() => setNavigation("thumbnails")}>浏览缩略图</button></p>
+                  <p className="empty-side">无内置目录<button className="link" onClick={() => setNavigation("thumbnails")}>浏览缩略图</button></p>
                 )}
               </div>
             ) : (
@@ -950,7 +950,7 @@ export function Pdf({
               </div>
             ) : (
               <div className="body" data-artifact={doc.id} data-block={block?.id}>
-                {block?.text || (hasOcr ? "这一页没有可选取的文字。可以在“更多”菜单里识别本页文字。" : "这一页没有可选取的文字。可手动修正，或使用完整离线版识别。")}
+                {block?.text || (hasOcr ? "无可选文字，可在「更多」中识别。" : "这一页没有可选取的文字。可手动修正，或使用完整离线版识别。")}
               </div>
             )}
           </section>

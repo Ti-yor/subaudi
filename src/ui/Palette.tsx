@@ -139,7 +139,7 @@ export function Palette({
           <input
             autoFocus
             value={q}
-            placeholder={kind === "note" ? "搜索批注，留空列出全部…" : kind === "explanation" ? "搜索解释，留空列出全部…" : "搜索原文、批注和解释，或输入命令…"}
+            placeholder={kind === "note" ? "搜索批注" : kind === "explanation" ? "搜索解释" : "搜索或输入命令"}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;
@@ -238,8 +238,7 @@ export function Palette({
           )}
           {(query || browsing) && !loading && !hits.length && (
             <div className="palette-empty">
-              {failed ? "搜索失败，请重试。" : query ? `没有找到“${query}”。` : "这里还没有记录。"}
-              {!failed && scope !== "all" ? "按 Tab 换一个范围。" : ""}
+              {failed ? "搜索失败，请重试。" : query ? `没有找到“${query}”。` : "暂无记录"}
             </div>
           )}
         </div>

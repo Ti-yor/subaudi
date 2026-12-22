@@ -45,20 +45,20 @@ try {
   await page.getByLabel("题干", { exact: true }).fill(sample.question);
   await page.getByLabel("考点（可选）").fill(sample.topic);
   await page.getByLabel("错因与订正（可选）").fill("private note");
-  await button("保存并找同类题").click();
-  await page.getByText(/本地暂未找到同类题/).waitFor();
-  await page.locator(".mb-ai").getByText("设置 AI 服务").click();
+  await button("保存").click();
+  await page.getByText(/本地未找到同类题/).waitFor();
+  await page.locator(".mb-ai").getByText("设置 AI").click();
   await page.locator(".settings input[type=password]").fill("test-only-fake-key");
   await page.locator(".settings").getByText("保存", { exact: true }).click();
   await page.getByText("设置已保存").waitFor();
   await page.locator(".settings").getByText("关闭", { exact: true }).click();
-  await button("生成一道同类题").click();
+  await button("生成").click();
   await page.locator(".dialog").getByText("取消").click();
   assert.deepEqual(await calls(), []);
   await page.getByLabel("练习难度").selectOption(sample.level);
-  await button("生成一道同类题").click();
+  await button("生成").click();
   await button("确认生成").click();
-  await button("练这道 AI 题").waitFor();
+  await button("练习").waitFor();
   assert.deepEqual(await calls(), [{ question: sample.question, topic: sample.topic, level: sample.level }]);
   assert.equal(await page.evaluate(async () => (await window.subaudi.state()).usage.spent), 230);
   assert.ok(!(await page.locator(".mb-window").innerText()).includes(sample.example.answer));
@@ -70,15 +70,15 @@ try {
   await button("换一道").click();
   await button("确认生成").click();
   await page.waitForFunction(async () => (await window.subaudi.state()).usage.calls === 3);
-  await button("停止生成").click();
+  await button("停止").click();
   await page.locator(".mb-ai [role=alert]").filter({ hasText: "取消" }).waitFor();
-  await button("练这道 AI 题").click();
+  await button("练习").click();
   assert.ok(!(await page.locator(".mb-practice").innerText()).includes(sample.example.answer));
-  await button("完成作答，开始核对").click();
+  await button("核对").click();
   await page.getByText(sample.example.answer, { exact: false }).waitFor();
   await shot("answer");
-  await button("也记为错题").click();
-  await button("保存并找同类题").click();
+  await button("记错题").click();
+  await button("保存").click();
   await page.getByText("2 道待复习 · 0 道已掌握").waitFor();
   const records = await page.evaluate(async () => (await window.subaudi.state()).mistakes);
   assert.equal(records.find(i => i.generated).question, sample.example.question);
@@ -88,7 +88,7 @@ try {
     const { settings } = await api.state();
     await api.settings({ ...settings, budget: 1 });
   });
-  await button("生成一道同类题").click();
+  await button("生成").click();
   await button("确认生成").click();
   await page.locator(".mb-ai [role=alert]").filter({ hasText: "上限" }).waitFor();
   await page.evaluate(async () => {
@@ -96,7 +96,7 @@ try {
     const { settings } = await api.state();
     await api.settings({ ...settings, budget: 0, cloud: false });
   });
-  await button("生成一道同类题").click();
+  await button("生成").click();
   await button("确认生成").click();
   await page.locator(".mb-ai [role=alert]").filter({ hasText: "关闭" }).waitFor();
   // Check the IPC privacy gate separately from the UI. No request may escape

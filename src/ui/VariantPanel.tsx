@@ -32,8 +32,8 @@ export function VariantPanel({ item, state, refresh, configure, practice }: Prop
     if (request.current || blocked || !ready) return;
     const provider = new URL(state.settings.baseUrl).host;
     const confirmed = await confirmAction({
-      title: "生成一道同类题？",
-      body: `将本题题干、考点和难度发送至 ${provider}（${state.settings.model}），不附带错因笔记、作答或其他资料。调用可能产生费用。${variant ? "成功后将替换上一次的 AI 练习。" : ""}`,
+      title: "生成同类题？",
+      body: `将本题题干、考点和难度发送至 ${provider}（${state.settings.model}），可能收费。不发送错因、作答或其他资料。${variant ? "成功后将替换上一次的 AI 练习。" : ""}`,
       confirm: "确认生成",
     });
     if (!confirmed || request.current) return;
@@ -55,25 +55,24 @@ export function VariantPanel({ item, state, refresh, configure, practice }: Prop
 
   return <div className="mb-ai">
     <div className="mb-row">
-      <strong><Icon name="spark" size={15} /> AI 变式练习</strong>
+      <strong><Icon name="spark" size={15} /> AI 出题</strong>
       {busy ? <button className="btn" onClick={() => {
         if (request.current) void window.subaudi.cancelPractice(request.current).catch(e => setError(errText(e)));
-      }}>停止生成</button> : blocked ? null : ready ? <>
+      }}>停止</button> : blocked ? null : ready ? <>
         <select aria-label="练习难度" value={level} onChange={e => setLevel(e.target.value as PracticeLevelType)}>
-          <option>基础巩固</option><option>同等难度</option><option>进阶挑战</option>
+          <option value="基础巩固">基础</option><option value="同等难度">同难度</option><option value="进阶挑战">进阶</option>
         </select>
-        <button className="btn primary" onClick={() => void generate()}>{variant ? "换一道" : "生成一道同类题"}</button>
-      </> : <button className="btn" onClick={configure}>设置 AI 服务</button>}
+        <button className="btn primary" onClick={() => void generate()}>{variant ? "换一道" : "生成"}</button>
+      </> : <button className="btn" onClick={configure}>设置 AI</button>}
     </div>
-    <p role="status">{busy ? "正在生成题目与参考解答…" : blocked ||
-      (!ready ? "配置并启用 AI 服务后，可根据原题生成新练习。" : "只在确认后发送题干、考点与难度。每道错题保留最近一次生成的练习。")}</p>
+    {(busy || blocked || ready) && <p role="status">{busy ? "生成中…" : blocked || "仅保留最近一次练习"}</p>}
     {error && <p role="alert">{error}</p>}
     {variant && <div className="mb-variant">
       <small>AI 生成 · {variant.level} · 请自行核实</small>
       <div className="mb-stem">{variant.question}</div>
       <button className="btn" disabled={busy} onClick={() => practice({
         generated: true, question: variant.question, solution: variant.answer + "\n\n解析\n" + variant.explanation,
-      })}>练这道 AI 题</button>
+      })}>练习</button>
     </div>}
   </div>;
 }

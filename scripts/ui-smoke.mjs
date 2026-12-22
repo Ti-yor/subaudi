@@ -20,7 +20,7 @@ page.on("pageerror", (e) => errors.push("pageerror: " + e.message));
 page.on("console", (m) => m.type() === "error" && errors.push("console: " + m.text()));
 await page.setViewportSize({ width: 1440, height: 900 }).catch(() => {});
 await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
-const shot = async (name) => { await page.waitForTimeout(450); await page.screenshot({ path: path.join(out, name + ".png") }); console.log("shot", name); };
+const shot = async (name) => { await page.waitForTimeout(450); writeFileSync(path.join(out, name + ".png"), await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG())); console.log("shot", name); };
 await page.waitForSelector(".welcome");
 await shot("01-welcome");
 const fixture = readFileSync("evals/fixture-explanation.json", "utf8");
@@ -40,6 +40,7 @@ const importFile = async (f) => {
 };
 for (const f of ["数字与扫描混合.pdf", "幻灯片示例.pptx", "重排示例.docx", "中文.txt", "入门教材.md"]) await importFile(f);
 await page.waitForSelector(".text-column");
+await page.locator(".toast").first().waitFor({ state: "hidden", timeout: 9000 });
 await shot("02-reader-md");
 // Local comparison works before AI is configured. The current paragraph is excluded.
 const selectTerm = async (block, word) => page.evaluate(({ block, word }) => {
@@ -69,18 +70,18 @@ await shot("02-linked-reading");
 await bookHit.click();
 await linked.locator(".linked-text mark").getByText("独立", { exact: true }).waitFor();
 if (!await page.locator(".text-column").getByText(/请检查独立条件/).isVisible()) throw Error("Preview left the reader");
-await linked.getByText("返回结果", { exact: false }).click();
+await linked.getByText("← 返回", { exact: false }).click();
 await linked.locator(".linked-hit").filter({ hasText: "显然" }).click();
 await linked.locator(".linked-text").waitFor();
 if (!await linked.getByText("下一段").isDisabled()) throw Error("Prior context includes the current paragraph");
 await selectTerm("b2", "二阶矩");
-await linked.getByText(/前文里没有找到/).waitFor();
+await linked.getByText("未找到").first().waitFor();
 if (await linked.getByLabel("查出处").inputValue() !== "二阶矩") throw Error("Selection did not update");
 await linked.getByTitle("关闭联动阅读").click();
 await page.waitForSelector(".linked-panel", { state: "detached" });
-// select a sentence in the first paragraph block
+// select a sentence in the paragraph used by the explanation fixture
 const box = await page.evaluate(() => {
-  const el = [...document.querySelectorAll(".text-column [data-block] p, .text-column [data-block]")].find((e) => (e.textContent || "").length > 30);
+  const el = [...document.querySelectorAll(".text-column [data-block] p, .text-column [data-block]")].find((e) => e.textContent?.includes("连续，但不可导"));
   const node = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
   const r = document.createRange(); r.setStart(node, 0); r.setEnd(node, Math.min(node.textContent.length, 24));
   getSelection().removeAllRanges(); getSelection().addRange(r);
@@ -102,7 +103,7 @@ await page.waitForSelector(".settings");
 await page.fill(".key-row input", "sk-test-0123456789abcdef");
 await page.click(".key-row .btn");
 await page.waitForSelector(".status-pill.ok", { timeout: 15000 }).catch(() => {});
-await page.fill("textarea[placeholder^='例如']", "大一学生，学过高中数学，刚开始学微积分。");
+await page.fill(".settings textarea", "大一学生，学过高中数学，刚开始学微积分。");
 await shot("06-settings-ai");
 await page.click(".pane-foot .btn.primary");
 await page.waitForTimeout(600);
@@ -114,7 +115,12 @@ await page.click(".composer .btn.primary");
 await page.waitForSelector(".working");
 await shot("08-explaining");
 await page.waitForSelector(".note-title", { timeout: 20000 });
+await page.locator(".toast").first().waitFor({ state: "hidden", timeout: 6000 });
 await shot("09-explanation");
+for (const theme of ["dark", "sepia", "light"]) {
+  await page.evaluate(t => document.documentElement.dataset.theme = t, theme);
+  if (theme !== "light") await shot("09-explanation-" + theme);
+}
 await page.evaluate(() => document.querySelectorAll(".margin details").forEach((d) => (d.open = true)));
 await page.evaluate(() => document.querySelector(".margin-body").scrollTo(0, 99999));
 await shot("10-explanation-sources");

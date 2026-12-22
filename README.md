@@ -1,114 +1,55 @@
-<h1 align="center">Subaudi</h1>
+# Subaudi
 
-<p align="center"><b>读原著，不再卡在省略处。</b></p>
+**读到“显然”，就在页边把那一步算清楚。**
 
-<p align="center">一个本地优先的教材阅读器：选中读不懂的句子，在页边补上作者没写出的前提、步骤和条件，再带你回到原句。</p>
+Subaudi 是给自学者用的 Windows 教材阅读器。选中一句话，可以查前文、对照另一本书，或让 AI 把省略的推导写在原文旁边。做错一道题，还能从自己的习题册里找出同一考点的练习。
 
-<p align="center">
-  <a href="docs/USER-GUIDE.md">使用手册</a> ·
-  <a href="#下载与安装">下载</a> ·
-  <a href="#从源码构建">从源码构建</a> ·
-  <a href="docs/ARCHITECTURE.md">架构</a> ·
-  <a href="docs/CHANGELOG-0.4.0.md">更新说明</a>
-</p>
+[下载 Windows 版](https://github.com/Ti-yor/subaudi/releases) · [功能介绍](docs/FEATURES.md) · [读者指南](docs/USER-GUIDE.md) · [从源码构建](#从源码构建) · [English](#english)
 
-![Subaudi 主界面：左侧资料库，中间教材正文，右侧页边解释](docs/images/explanation.png)
+![左边是翻开的教材，右边把绝对值函数在零点的左右差商分别算出来](docs/images/explanation.png)
 
-> **English summary.** Subaudi is a local-first desktop reader for textbooks and papers (PDF, DOCX, PPTX, PPT, Markdown, TXT). Select a passage you don't understand and it writes a margin note that restores what the author left implicit — prerequisites, skipped steps, conditions — labels every claim by its basis (source, derivation, or background knowledge), and leads you back to the original sentence. Highlights, notes, search, on-device OCR and an embedded Anki spaced-repetition library run entirely offline; only explanation, overview and card generation send the relevant text to the AI provider you configure (DeepSeek, OpenAI, Anthropic, or any OpenAI-compatible endpoint). The interface is currently Chinese-only and Windows-only.
+## 为什么把解释写在页边？
 
----
+教材说“绝对值函数在零点连续，但不可导”。你知道图像没有断开，却说不清为什么不能求导。
 
-## 为什么做 Subaudi
+选中原句，问“左右两边分别算出来是多少？”右侧可以展开差商的计算，左侧的书还停在那句话上。**如果连“差商”也陌生，就在解释里选中它继续问。** 沿顶部路径退回一层，刚才的推导还在。
 
-专家读教材时，会不自觉地补上书里没写的东西：这个记号是什么意思，这一步用了哪条定理，这个条件为什么不能去掉。初学者缺的正是这些，于是卡在一句话上，或者跳过去、似懂非懂地往下读。
+- **沿着出处读。** 展开依据，跳回引用的段落。关键论断会区分原文陈述、推导和背景知识，方便核对。
+- **按自己的起点读。** 在“关于我”里写下学过什么。遇到一整节陌生内容，可以先用导读看它要回答的问题和可能的难点。
+- **下次接着读。** 打开一份资料的“记录”，按原文顺序回看高亮、批注、解释和追问。笔记可以按课程导出成 Markdown，放进 Obsidian。
 
-通用的 AI 聊天能回答问题，但它不知道你正在读哪本书的哪一句，回答也常常脱离原文的语境和记号。Subaudi 把解释锚定在原文上：
+## 两件值得先试的事，都能离线完成
 
-- **以原句为中心**：解释说明这句话在**这里**是什么意思，最后总要回到原句；
-- **补缺口，不写摘要**：重点是作者省略的前提、推导步骤、适用条件和边界；
-- **依据可核对**：每个论断标明来自原文、推导还是一般背景知识，原文出处可以一键跳回；
-- **按读者起点讲**：你在设置里写下学过什么，解释据此决定补讲多少；
-- **能层层追问**：在解释里继续划选，直到读通为止。
-
-## 功能
-
-**阅读**
-
-- PDF 原版式阅读：目录、书签、跳转返回、连续 / 单页、缩放、旋转、文内链接
-- Word、PowerPoint、Markdown、TXT 重排为一栏正文，字号、字体、行宽可调，目录随滚动高亮
-- 扫描版 PDF 本地文字识别（RapidOCR），可一键识别全部扫描页，识别结果可人工修正
-- 明亮、护眼、夜间三套主题
-
-**理解**
-
-- 选中文字即弹出工具条：解释、提问、高亮、批注、复制
-- PDF 上框选图表或公式：用支持看图的模型直接解释截图，或手动录入（可写 LaTeX）后解释
-- “提问”：写下具体疑惑再解释；“深入分析”：先诊断缺口，生成后自审修订
-- 导读：概括当前部分的核心问题、论述路线、前置概念和可能卡住的地方
-- 解释可以继续追问，面包屑记录路径；可标记有误，相关缓存同时失效
-- 参考资料：解释时自动从你加入的其他教材、讲义中检索相关段落作为依据
-- 可选联网检索（自建 SearXNG）
-
-**记忆**
-
-- 内置官方 Anki 内核与 FSRS 调度：复习、浏览、编辑、导入导出 `.apkg` / `.colpkg` / `.anki2`
-- 从资料制卡：逐段列出知识点，每个知识点至少一张卡，附原文出处；中断后可续做
-
-**其他**
-
-- `Ctrl+K` 命令面板与搜索：同时搜原文、批注和解释，可按类型、高亮颜色、资料或分组筛选
-- 四色高亮与批注，可导出为带标准注释的 PDF
-- 错题集支持记录订正、重做原题和本地查找同类练习，也可确认后让 AI 按难度生成一道变式题
-- 批注和解释导出为 Markdown 笔记（带属性、按原文顺序、追问嵌套、框选截图），可直接放进 Obsidian
-- 资料库分组（课程 / 书架，可嵌套，一份资料可属多个分组）与标签；参考资料可按课程生效
-- 拖拽、多选导入；资料顺序可自由调整；长期记住每份资料的阅读位置
-- 月度 token 用量与上限、逐次请求账本
-
-## 截图
-
-| PDF 缩略图导航 | 文内查找（`Ctrl+F`） |
+| 查一句话的来处 | 给一道错题找同伴 |
 | --- | --- |
-| ![从左侧缩略图跳转到 PDF 页面](docs/images/pdf-thumbnails.png) | ![查找“独立”，正文中高亮匹配位置](docs/images/find.png) |
-| **选中文字后的工具条** | **带具体问题提问** |
-| ![选区工具条](docs/images/selection.png) | ![提问](docs/images/ask.png) |
-| **导读** | **依据与关键论断** |
-| ![导读](docs/images/overview.png) | ![依据](docs/images/sources.png) |
-| **搜索与命令面板** | **夜间主题** |
-| ![搜索](docs/images/search.png) | ![夜间主题](docs/images/dark.png) |
+| ![在页边查找前文和对照讲义](docs/images/linked.png) | ![按链式法则找到本地练习](docs/images/mistake-recommended.png) |
+| 选中“独立”，点 **查出处**。上面列前文，下面列讲义和笔记，打开上下文也不会翻走当前页。 | 给幂函数求导时漏乘了内层导数？点 **记错题**，填“链式法则”并保存。下一道练习可能是 `sin(4x)`。 |
+
+[跟着示例试一次 →](docs/FEATURES.md)　示例文件随源码提供，页边 AI 解释截图使用固定示例回答。
+
+## 一本扫描教材，也能读、写、复习
+
+- **PDF** 保留原版式，支持目录、缩略图、书签、文内搜索和带批注导出。完整版在本机识别扫描页，识别有误可以逐页修正。
+- **Word、PowerPoint、Markdown、TXT** 可调整字体、字号和行宽。用分组管理课程，给教材配上同组参考资料。
+- **复习** 时先做题，点“核对”再看订正。完整版还可导入 Anki 牌组、离线复习，或用 AI 从资料生成附出处的问答卡。
 
 ## 下载与安装
 
-在 [GitHub Releases](https://github.com/Ti-yor/subaudi/releases/latest) 下载 Windows x64 完整版 `Subaudi-版本号.exe`，双击运行，无需安装，也不需要 Python 或 Office。
+在 [GitHub Releases](https://github.com/Ti-yor/subaudi/releases) 选择 Windows 10 / 11 x64 便携版。无需安装 Python 或 Office。发布包未签名，请先核对下载来源。本文介绍 0.4.1 源码，已发布版本的功能以对应版本说明为准。
 
-- 系统要求：Windows 10 / 11，64 位
-- 发布包暂未签名，Windows 可能提示“已保护你的电脑”，点 **更多信息 → 仍要运行**
-
-**Markdown 导入修复（0.4.0 发布后）**：`main` 分支已修复代码块遇到空行被截断的问题。0.4.0 发布包尚未包含此修复。已导入的资料会沿用原记录，详见[使用手册中的处理方法](docs/USER-GUIDE.md#markdown-代码块中的空行)。
-
-## 快速开始
-
-1. **打开资料**：把 PDF、Word、PowerPoint、Markdown 或 TXT 文件拖进窗口，或按 `Ctrl+O`。
-2. **配置 AI 服务**：按 `Ctrl+,`，选择服务商，粘贴 API Key，点 **测试连接**，再 **保存**。顺便在“关于我”写一两句你的背景。
-3. **解释**：选中一句读不懂的话，点 **解释**（`Ctrl+E`），或点 **提问** 写下你的具体疑惑。
-
-完整说明见 **[使用手册](docs/USER-GUIDE.md)**。
+1. 按 `Ctrl+O` 打开文件，或直接拖进窗口。程序保存副本，不改原文件。
+2. 选中一段文字，点 **查出处** 或 **批注**。按 `Ctrl+K` 可以跨资料搜索。
+3. 需要 AI 时，按 `Ctrl+,` 设置服务商和 API Key，再选中一句话点 **解释**。服务商可能收费。
 
 ## 隐私
 
-阅读、高亮、批注、书签、搜索、文字识别和卡片复习都只在本机进行。API Key 由 Windows 系统加密保存在本机。
+资料、笔记和阅读进度保存在本机。可将单份资料设为 **仅本地**。AI 解释会发送选区及相关上下文，图片解释可包含框选截图，制卡会发送整份资料的正文。AI 出题经确认后只发送题干、考点和难度。可选的联网检索另用配置的 SearXNG 服务。
 
-只有在你使用以下功能时，相关文字才会发送给**你自己配置**的 AI 服务：
+[查看各功能发送的内容](docs/USER-GUIDE.md#12-隐私哪些内容会离开你的电脑) · [备份与迁移](docs/USER-GUIDE.md#13-数据存储备份与迁移)
 
-| 功能 | 发送的内容 |
-| --- | --- |
-| 解释 / 提问 | 选区、所在段落及前后各一段、最多 4 段检索到的相关段落、上层解释（追问时）、你的问题、“关于我” |
-| 导读 | 从当前位置起最多 6 段原文 |
-| 从资料制卡 | 资料的全部正文 |
-| 错题集 · AI 变式练习 | 确认后发送当前题干、考点和所选难度 |
+## English
 
-任何一份资料都可以设为“仅本地”，完全不参与 AI 处理；也可以在设置中整体关闭 AI。详见使用手册的[隐私一章](docs/USER-GUIDE.md#12-隐私哪些内容会离开你的电脑)。
-
----
+Subaudi is a Chinese-language textbook reader for Windows. Compare a passage with earlier sections and other books, follow a derivation in the margin, or find related exercises in your own library. Reading, annotations and local search work offline. The full build adds on-device OCR and Anki review. Explanations, guided reading, card generation and optional exercise generation use an AI provider you configure.
 
 ## 从源码构建
 
@@ -236,7 +177,8 @@ docs/                   使用手册与设计文档
 
 | 文档 | 内容 |
 | --- | --- |
-| [使用手册](docs/USER-GUIDE.md) | 面向用户的完整说明：每项功能、设置、隐私、备份、快捷键、故障排除 |
+| [功能介绍](docs/FEATURES.md) | 用教材和练习演示查出处、追问和本地找题 |
+| [读者指南](docs/USER-GUIDE.md) | 面向用户的完整说明：每项功能、设置、隐私、备份、快捷键、故障排除 |
 | [运行与开发](docs/RUNNING.md) | 开发、测试与打包命令 |
 | [产品与学习体验](docs/PRODUCT.md) | 用户需要什么、解释应该呈现什么 |
 | [系统架构](docs/ARCHITECTURE.md) | 阅读内核、解析、检索、数据模型、缓存与成本控制 |

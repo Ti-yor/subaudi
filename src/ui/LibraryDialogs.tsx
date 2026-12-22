@@ -104,7 +104,7 @@ export function ShelfDialog({
     <Scrim onClose={close} label="分组与标签">
       <div className="dialog shelf-dialog">
         <h2>分组与标签</h2>
-        <p className="hint">《{doc.name.replace(/\.[^.]+$/, "")}》可以同时放在几个分组里。参考资料放进某门课后，只在解释这门课的资料时使用。</p>
+        <p className="hint">《{doc.name.replace(/\.[^.]+$/, "")}》可多选分组。分组后的参考资料仅用于同组解释。</p>
         <div className="field">
           <span>分组</span>
           <div className="shelf-tree">
@@ -118,7 +118,6 @@ export function ShelfDialog({
                 <span>{c.name}</span>
               </label>
             ))}
-            {!tree.length && <p className="empty-side">还没有分组。在下面输入名字新建一个，例如“高等数学”或“大二上”。</p>}
           </div>
           <div className="key-row">
             <input
@@ -164,7 +163,7 @@ export function ShelfDialog({
               </span>
             ))}
             <input
-              placeholder={tags.length ? "" : "输入后按回车，例如 期中、待复习"}
+              placeholder={tags.length ? "" : "回车添加"}
               value={tagInput}
               onChange={(e) => {
                 const v = e.target.value;
@@ -235,25 +234,24 @@ export function ExportNotesDialog({
         <h2>导出笔记（Markdown）</h2>
         <p className="hint">
           {title}
-          {count > 1 ? `：每份资料一个 .md 文件，写入你选择的文件夹（可以直接选 Obsidian 仓库里的文件夹）。没有笔记的资料会跳过。` : "：保存为一个 .md 文件。"}
+          {count > 1 ? `：每份资料一个 .md 文件，跳过无笔记的资料。` : "：保存为一个 .md 文件。"}
           同名文件不会被覆盖。
         </p>
         <label className="check">
           <input type="checkbox" checked={o.annotations} onChange={(e) => setO({ ...o, annotations: e.target.checked })} />
           <span>
             高亮与批注
-            <small>原文引文、你的批注、颜色和日期；框选的图表会一并导出截图。</small>
+            <small>含引文、批注、颜色、日期和框选截图</small>
           </span>
         </label>
         <label className="check">
           <input type="checkbox" checked={o.explanations} onChange={(e) => setO({ ...o, explanations: e.target.checked })} />
           <span>
             AI 解释
-            <small>追问排在它所属的解释下面。</small>
           </span>
         </label>
         <div className="field">
-          <span>解释的详细程度</span>
+          <span>解释详略</span>
           <div className="segmented">
             <button aria-pressed={o.detail === "brief"} disabled={!o.explanations} onClick={() => setO({ ...o, detail: "brief" })}>
               标题与要点

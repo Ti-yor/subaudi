@@ -115,7 +115,7 @@ export function FindBar({ request, doc, pages, status, go }: {
   return (
     <div className="find-bar" role="search" aria-label="当前资料查找">
       <Icon name="search" />
-      <input ref={input} aria-label="查找正文" placeholder="在当前资料中查找" value={value}
+      <input ref={input} aria-label="查找正文" placeholder="查找正文" value={value}
         onChange={e => { resume.current = false; setValue(e.target.value); }}
         onKeyDown={e => {
           if (e.nativeEvent.isComposing || e.key !== "Enter") return;

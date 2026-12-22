@@ -1358,19 +1358,15 @@ kbd {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 22px 24px 60px 28px;
+  padding: 22px 22px 48px;
   position: relative;
-  /* The cinnabar margin rule scrolls with the note, however long it is. */
-  background-image: linear-gradient(color-mix(in srgb, var(--cinnabar) 70%, transparent), color-mix(in srgb, var(--cinnabar) 70%, transparent));
-  background-size: 2px calc(100% - 64px);
-  background-position: 12px 26px;
-  background-repeat: no-repeat;
-  background-attachment: local;
+  font-family: var(--sans-read);
+  overflow-wrap: anywhere;
 }
 .note-quote {
   margin: 0 0 16px;
   padding: 0;
-  font: 14px/1.75 var(--kai);
+  font: 14px/1.75 var(--sans-read);
   color: var(--ink-2);
   max-height: 7.2em;
   overflow: hidden;
@@ -1385,7 +1381,7 @@ kbd {
 }
 .note-title {
   margin: 0 0 6px;
-  font: 600 22px/1.4 var(--kai);
+  font: 600 20px/1.5 var(--sans-read);
   letter-spacing: 0.01em;
 }
 .note-meta {
@@ -1407,7 +1403,7 @@ kbd {
   color: var(--warn);
 }
 .prose {
-  font-size: 14.5px;
+  font-size: 15px;
   line-height: 1.85;
   color: var(--ink);
 }
@@ -1428,7 +1424,7 @@ kbd {
   font-weight: 650;
 }
 .brief {
-  font-size: 15.5px;
+  font-size: 16px;
   line-height: 1.85;
   margin-bottom: 22px;
 }
@@ -1437,7 +1433,7 @@ kbd {
 }
 .note-section h3 {
   margin: 0 0 6px;
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 650;
 }
 .return {
@@ -1681,21 +1677,10 @@ kbd {
   padding: 30px 6px;
   color: var(--ink-3);
 }
-.margin-empty h3 {
-  margin: 0 0 8px;
-  font: 600 18px/1.5 var(--kai);
-  color: var(--ink-2);
-}
 .margin-empty p {
   margin: 0 0 18px;
   font-size: 13px;
   line-height: 1.75;
-}
-.margin-empty ol {
-  margin: 0;
-  padding-left: 1.2em;
-  font-size: 13px;
-  line-height: 2;
 }
 .overview-route {
   margin: 0 0 18px;
@@ -2337,16 +2322,11 @@ kbd {
 .welcome-inner {
   width: min(560px, 100%);
 }
-.welcome h1 {
-  margin: 0 0 10px;
-  font: 600 30px/1.35 var(--kai);
-  letter-spacing: 0.02em;
-}
 .welcome .lede {
-  margin: 0 0 28px;
-  font-size: 14.5px;
-  line-height: 1.8;
-  color: var(--ink-2);
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--ink-3);
+  text-align: center;
 }
 .drop-target {
   display: flex;
@@ -2375,25 +2355,6 @@ kbd {
 .drop-target small {
   color: var(--ink-3);
   font-size: 12.5px;
-}
-.steps {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 18px;
-  margin: 30px 0 0;
-  padding: 0;
-  list-style: none;
-}
-.steps li {
-  font-size: 12.5px;
-  line-height: 1.65;
-  color: var(--ink-3);
-}
-.steps li b {
-  display: block;
-  margin-bottom: 4px;
-  font-size: 13px;
-  color: var(--ink);
 }
 .loading-screen {
   flex: 1;

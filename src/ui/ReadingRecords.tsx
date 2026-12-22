@@ -43,7 +43,7 @@ export function ReadingRecords({ doc, notes, explanations, active, locate, expla
       || b.created.localeCompare(a.created));
   }, [doc, notes, explanations, filter, query, order]);
   const total = notes.length + explanations.length;
-  if (!total) return <p className="empty-side">这份资料还没有记录。选中正文后，可以标出重点、写批注，或请 AI 解释。以后都能在这里找到。</p>;
+  if (!total) return <p className="empty-side">暂无记录</p>;
   return <>
     <div className="side-tabs" role="group" aria-label="记录类型">
       {([["all", "全部", total], ["notes", "高亮与批注", notes.length], ["exps", "解释", explanations.length]] as const).map(([key,label,count]) =>
@@ -51,7 +51,7 @@ export function ReadingRecords({ doc, notes, explanations, active, locate, expla
     </div>
     <div className="side-query">
       <Icon name="search" size={14} />
-      <input type="search" value={query} onChange={e => setQuery(e.target.value)} aria-label="搜索本资料的记录" placeholder="搜原句、批注或解释标题" />
+      <input type="search" value={query} onChange={e => setQuery(e.target.value)} aria-label="搜索本资料的记录" placeholder="原句、批注、解释标题" />
     </div>
     <div className="record-tools">
       <select aria-label="记录排序" value={order} onChange={e => setOrder(e.target.value)}>
@@ -60,7 +60,7 @@ export function ReadingRecords({ doc, notes, explanations, active, locate, expla
       <button className="btn ghost" title="导出本资料的全部笔记（Markdown）" onClick={exportNotes}><Icon name="download" size={13} />导出全部</button>
     </div>
     <div className="side-list" key={filter + order + query}>
-      {!rows.length && <p className="empty-side">{query ? "没有匹配的记录，试试其他关键词或切换到“全部”。" : "这类记录还没有内容。"}</p>}
+      {!rows.length && <p className="empty-side">{query ? "无匹配记录" : "暂无记录"}</p>}
       {rows.map(({ note, exp, anchor, label, quote, text }) => {
         const id = note?.id ?? exp!.id;
         const kind = note ? (note.note ? "批注" : "高亮") : exp!.parent ? "追问" : "解释";

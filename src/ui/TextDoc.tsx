@@ -172,7 +172,7 @@ export function TextDoc({
       <div className="reader-body">
         {outlineHost && createPortal(
           <nav className="outline" aria-label="目录">
-            {!outline.length && <p className="empty-side">这份资料没有章节标题。按 Ctrl+F 查找正文。</p>}
+            {!outline.length && <p className="empty-side">无章节标题</p>}
             {outline.map((o) => (
               <button
                 key={o.id}

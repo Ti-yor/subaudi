@@ -159,13 +159,13 @@ export function Margin({
               <blockquote className={"note-quote" + (draft.anchor.quote.length > 120 ? " long" : "")}>{draft.anchor.quote}</blockquote>
             )}
             {draft.anchor.region && !draft.anchor.region.typed && (
-              <p className="tip">解释会把这块区域的截图发给 AI，需要所用模型支持图片输入。也可以点选区工具条上的“录入”，手动输入框内的文字或公式。</p>
+              <p className="tip">将发送选区截图给 AI，需支持图片输入。用「录入」可免发截图。</p>
             )}
             <div className="composer">
               <textarea
                 ref={ask}
                 value={question}
-                placeholder="想问什么？留空则解释这段话在这里的意思"
+                placeholder="提问（可选）"
                 onChange={(e) => setQuestion(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
@@ -194,7 +194,7 @@ export function Margin({
               <div className="row">
                 <button className="btn primary" onClick={submit}>
                   <Icon name="spark" />
-                  {canAsk ? "解释" : "设置 AI 服务后解释"}
+                  {canAsk ? "解释" : "设置 AI"}
                 </button>
                 <span className="grow hint">
                   <kbd>{mod}</kbd>+<kbd>Enter</kbd>
@@ -204,7 +204,6 @@ export function Margin({
                 </button>
               </div>
             </div>
-            {exp && <p className="tip">当前解释仍保留，可从左侧“解释”列表回到它。</p>}
           </>
         ) : overview ? (
           <>
@@ -232,7 +231,7 @@ export function Margin({
             )}
             {overview.likely_obstacles.length > 0 && (
               <div className="note-section">
-                <h3>可能卡住的地方</h3>
+                <h3>难点</h3>
                 {overview.likely_obstacles.map((o) => (
                   <button
                     key={o.block_id + o.question}
@@ -240,7 +239,7 @@ export function Margin({
                     onClick={() => onExplainObstacle(o.block_id, o.question)}
                   >
                     {o.question}
-                    <small>{o.priority === "blocking" ? "不弄懂会读不下去" : o.priority === "useful" ? "值得先弄清" : "可选"} · 点击解释</small>
+                    <small>{o.priority === "blocking" ? "必读" : o.priority === "useful" ? "建议" : "可选"}</small>
                   </button>
                 ))}
               </div>
@@ -340,7 +339,7 @@ export function Margin({
                 <p className="hint">{exp.review}</p>
               </div>
             </details>
-            <p className="tip">在解释里划选任意词句，可以继续追问。</p>
+            <p className="tip">选词追问</p>
             <div className="margin-foot">
               <button className="btn" disabled={exp.stale} onClick={onFlag}>
                 <Icon name="flag" />
@@ -354,17 +353,7 @@ export function Margin({
           </article>
         ) : (
           <div className="margin-empty">
-            <h3>在页边写下读不懂的地方</h3>
-            <p>选中原文里卡住你的词句，Subaudi 会补上作者省略的前提、步骤和条件，再带你回到原句。</p>
-            <ol>
-              <li>
-                选中文字，点 <b>解释</b>，或按 <kbd>{mod}</kbd>+<kbd>E</kbd>
-              </li>
-              <li>
-                点 <b>提问</b> 写下具体疑问
-              </li>
-              <li>在解释里继续划选，层层追问</li>
-            </ol>
+            <p>选中文字后点 <b>解释</b> 或按 <kbd>{mod}</kbd>+<kbd>E</kbd></p>
           </div>
         )}
       </div>

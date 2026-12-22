@@ -255,7 +255,7 @@ function App() {
     setDialog({
       kind: "name",
       title: parent ? "新建子分组" : "新建分组",
-      label: "名称（例如 高等数学、大二上、第一章）",
+      label: "名称",
       confirm: "新建",
       submit: async (name) => {
         const id = await shelfCmd({ op: "create", name, parent });
@@ -900,7 +900,7 @@ function App() {
                           { label: "上移", icon: "chevronU", disabled: i <= 0, onClick: () => void shelfCmd({ op: "move", id: c.id, delta: -1 }) },
                           { label: "下移", icon: "chevronD", disabled: i >= siblings.length - 1, onClick: () => void shelfCmd({ op: "move", id: c.id, delta: 1 }) },
                           "sep",
-                          { label: "导出这个分组的笔记…", icon: "download", disabled: !members.length, onClick: () => setDialog({ kind: "export", title: `“${collectionPath(c.id, state.collections)}”中的 ${members.length} 份资料`, docs: members }) },
+                          { label: "导出分组笔记…", icon: "download", disabled: !members.length, onClick: () => setDialog({ kind: "export", title: `“${collectionPath(c.id, state.collections)}”中的 ${members.length} 份资料`, docs: members }) },
                           "sep",
                           {
                             label: "删除分组",
@@ -910,7 +910,7 @@ function App() {
                               if (
                                 await confirmAction({
                                   title: `删除分组“${c.name}”？`,
-                                  body: "只删除分组本身和它的子分组，里面的资料、批注和解释都保留在资料库中。",
+                                  body: "同时删除子分组。资料、批注和解释保留。",
                                   confirm: "删除分组",
                                   danger: true,
                                 })
@@ -942,7 +942,7 @@ function App() {
             )}
             {!showWelcome && <div className="side-query">
               <Icon name="search" size={14} />
-              <input type="search" aria-label="按文件名查找" placeholder={filterLabel ? "在当前范围搜文件名" : "搜文件名"} value={nameQuery} onChange={e => setNameQuery(e.target.value)} />
+              <input type="search" aria-label="按文件名查找" placeholder="搜文件名" value={nameQuery} onChange={e => setNameQuery(e.target.value)} />
             </div>}
             <div className="library">
               {!!shelfDocs.length && !shownDocs.length && <p className="empty-side">没有匹配的文件。<button className="link" onClick={() => setNameQuery("")}>清除搜索</button></p>}
@@ -1002,7 +1002,7 @@ function App() {
                             if (
                               await confirmAction({
                                 title: `移除《${d.name}》？`,
-                                body: "相关的批注和解释也会一并删除。已存入错题集的题干和订正会保留。你电脑上的原文件不受影响。",
+                                body: "同时删除批注和解释。错题和原文件保留。",
                                 confirm: "移除",
                                 danger: true,
                               })
@@ -1015,10 +1015,10 @@ function App() {
                   }
                 />
               ))}
-              {!state.docs.length && <p className="empty-side">还没有资料。把文件拖进窗口，或点右上角的 ＋。</p>}
+              {!state.docs.length && <p className="empty-side">暂无资料</p>}
               {state.docs.length > 0 && !shelfDocs.length && (
                 <p className="empty-side">
-                  {filter.type === "tag" ? "没有带这个标签的资料。" : "这个分组还是空的。把资料拖到左侧分组名上，或在资料的 … 菜单里选“分组与标签”。"}
+                  暂无资料
                 </p>
               )}
             </div>
@@ -1113,7 +1113,7 @@ function App() {
               toast("已标记有误，相关追问也不会再被复用");
             }}
             onDelete={async () => {
-              if (exp && (await confirmAction({ title: "删除这条解释？", body: "从它继续追问的解释也会一并删除。", confirm: "删除", danger: true })))
+              if (exp && (await confirmAction({ title: "删除这条解释？", body: "同时删除后续追问。", confirm: "删除", danger: true })))
                 void removeItem("explanations", exp.id);
             }}
             onClose={() => setPanel(false)}
@@ -1149,7 +1149,7 @@ function App() {
         ) : (
           <button className="link" onClick={() => setSettingsTab("ai")}>
             <Icon name="spark" size={12} />
-            设置 AI 服务
+            设置 AI
           </button>
         )}
       </footer>
@@ -1451,7 +1451,6 @@ function NoteEditor({
           <textarea
             autoFocus
             aria-label="批注内容"
-            placeholder="写下你的想法…"
             value={value.note}
             onChange={(e) => setValue({ ...value, note: e.target.value })}
             onKeyDown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && save(value)}
@@ -1494,11 +1493,10 @@ function TypedRegion({ target, close, explain, annotate }: { target: Target; clo
           <textarea
             autoFocus
             value={text}
-            placeholder={"例如：\\int_a^b f(x)\\,dx = F(b) - F(a)"}
             onChange={(e) => setText(e.target.value)}
             style={{ minHeight: 110, fontFamily: "var(--mono, monospace)" }}
           />
-          <small>公式可以用 LaTeX 写。解释时只发送你录入的文字和这一页的原文，不发送截图。</small>
+          <small>支持 LaTeX。仅发送录入内容和本页原文，不发截图。</small>
         </label>
         <div className="actions">
           <button className="btn" onClick={close}>
@@ -1520,28 +1518,16 @@ function Welcome({ open }: { open: () => void }) {
   return (
     <div className="welcome">
       <div className="welcome-inner">
-        <h1>打开一份资料，开始阅读</h1>
-        <p className="lede">
-          资料和阅读进度保存在这台电脑上。打开文件时会将副本加入资料库，原文件保持不变。
-        </p>
         <button className="drop-target" onClick={open}>
           <Icon name="plus" size={28} />
           <span>
-            <b>打开资料，或把文件拖到这里</b>
-            <small>PDF、Word、PowerPoint、Markdown、TXT，可一次选多份</small>
+            <b>打开资料</b>
+            <small>PDF、Word、PowerPoint、Markdown、TXT · 支持拖入</small>
           </span>
         </button>
-        <ul className="steps">
-          <li>
-            <b>找原文</b>从左侧“导航”跳到章节，或按 {mod}+F 查找关键词。
-          </li>
-          <li>
-            <b>读到难处</b>选中一句话写批注。配置 AI 后，还能在页边提问。
-          </li>
-          <li>
-            <b>回顾重点</b>打开左侧“记录”，按原文顺序回看高亮、批注和解释。
-          </li>
-        </ul>
+        <p className="lede">
+          副本和进度保存在本机，原文件不变。
+        </p>
       </div>
     </div>
   );
