@@ -1,0 +1,103 @@
+.mb-ai {
+  background: var(--accent-soft);
+  border-radius: var(--r-md);
+  padding: 12px 16px;
+  margin: 12px 0;
+}
+.mb-ai .mb-row { flex-wrap: wrap; }
+.mb-ai strong { display: flex; align-items: center; gap: 6px; }
+.mb-ai select {
+  color: var(--ink);
+  background: var(--raised);
+  font-size: 13px;
+  height: 30px;
+  padding: 0 6px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-md);
+}
+.mb-window .mb-ai p { margin-bottom: 0; }
+.mb-variant { margin-top: 12px; padding: 14px; border-radius: var(--r-md); background: var(--raised); }
+.mb-window {
+  display: flex;
+  flex-direction: column;
+  width: min(940px, calc(100vw - 64px));
+  height: min(720px, calc(100vh - 64px));
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+  overflow-wrap: anywhere;
+}
+.mb-window header, .mb-row, .mb-actions, .mb-tabs { display: flex; align-items: center; gap: 8px; }
+.mb-window header { padding: 11px 16px 11px 22px; border-bottom: 1px solid var(--rule); }
+.mb-window header strong { font-size: 16px; }
+.mb-window header span { margin-left: auto; font-size: 13px; color: var(--ink-2); }
+.mb-columns { flex: 1; display: grid; grid-template-columns: 255px 1fr; min-height: 0; }
+.mb-columns aside {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 14px;
+  background: var(--chrome);
+  border-right: 1px solid var(--rule);
+  min-height: 0;
+}
+.mb-columns aside > * { flex-shrink: 0; }
+.mb-window input, .mb-window textarea {
+  display: block;
+  width: 100%;
+  padding: 9px 11px;
+  color: var(--ink);
+  border: 1px solid var(--rule-strong);
+  background: var(--raised);
+  border-radius: var(--r-md);
+  font-size: 14px;
+  font-weight: 400;
+}
+.mb-window textarea { min-height: 110px; line-height: 1.65; resize: vertical; }
+.mb-window label { display: block; margin: 16px 0 6px; color: var(--ink-2); font-size: 13px; font-weight: 600; }
+.mb-window label :is(input, textarea) { margin-top: 6px; }
+.mb-window p, .mb-window small { font-size: 12.5px; color: var(--ink-2); line-height: 1.7; }
+.mb-window [role="alert"] { color: var(--danger); }
+.mb-window h2, .mb-window h3 { margin: 0; font-size: 17px; }
+.mb-tabs { background: var(--sunken); border-radius: var(--r-md); padding: 3px; gap: 2px; }
+.mb-tabs button, .mb-list button {
+  border: 0;
+  cursor: pointer;
+  background: transparent;
+  color: var(--ink-2);
+  border-radius: var(--r-sm);
+  text-align: left;
+}
+.mb-tabs button { flex: 1; font-size: 12px; text-align: center; padding: 5px 0; }
+.mb-tabs [aria-pressed="true"] { color: var(--ink); background: var(--raised); }
+.mb-list { flex: 1; overflow-y: auto; }
+.mb-list button { display: block; width: 100%; margin-bottom: 6px; padding: 10px; }
+.mb-list button:hover { background: var(--sunken); }
+.mb-list button[aria-current="true"] { background: var(--accent-soft); color: var(--ink); }
+.mb-list button span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mb-list small, .mb-recs small, .mb-row strong { color: var(--accent); font-weight: 600; }
+.mb-list small { display: block; margin-bottom: 4px; }
+.mb-content, .mb-practice { min-width: 0; overflow: auto; padding: 24px 28px; }
+.mb-content summary { color: var(--accent); cursor: pointer; margin: 14px 0; font-size: 13px; }
+.mb-row > :first-child { margin-right: auto; }
+.mb-actions { margin: 18px 0; justify-content: flex-end; }
+.mb-stem { white-space: pre-wrap; font: 17px/1.8 var(--read-font); user-select: text; margin: 12px 0; }
+.mb-window .mb-source {
+  display: inline-block;
+  text-align: left;
+  max-width: 100%;
+  padding: 0;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  color: var(--accent);
+}
+.mb-source .icon { display: inline; vertical-align: middle; margin-right: 4px; }
+.mb-recs { border-top: 1px solid var(--rule); margin-top: 20px; padding-top: 18px; }
+.mb-recs p { margin: 6px 0 16px; }
+.mb-recs article { background: var(--paper); border: 1px solid var(--rule); margin-bottom: 12px; border-radius: var(--r-md); padding: 14px 16px; }
+.mb-recs .mb-stem { font-size: 16px; margin: 7px 0 10px; }
+.mb-practice { width: min(100%, 700px); margin: 0 auto; }
+.mb-practice h2, .mb-practice h3 { margin: 20px 0; }
+.mb-practice textarea { min-height: 150px; margin: 20px 0; }

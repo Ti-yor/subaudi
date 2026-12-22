@@ -94,7 +94,7 @@ export function SettingsDialog({
               <>
                 <h3>AI 服务</h3>
                 <p className="hint">
-                  解释和制卡时，选中的文字及其前后段落会发送给下面的服务。阅读、高亮、批注、搜索和文字识别都在本机完成。
+                  解释、导读和制卡会发送相关原文。确认生成同类题后会发送题干、考点和难度。阅读、高亮、批注、本地找题和文字识别都在本机完成。
                 </p>
                 <div className="preset-row" role="group" aria-label="服务商">
                   {PRESETS.map((p) => (
@@ -190,7 +190,7 @@ export function SettingsDialog({
                   <input type="checkbox" checked={s.cloud} onChange={(e) => set({ ...s, cloud: e.target.checked })} />
                   <span>
                     启用 AI 解释
-                    <small>关闭后不会发出任何网络请求；保存 Key 时会自动开启。</small>
+                    <small>此开关也控制导读、制卡和 AI 出题。保存 Key 时会自动开启。</small>
                   </span>
                 </label>
                 <details className="drill">
@@ -340,7 +340,7 @@ export function SettingsDialog({
                       <tr key={i}>
                         <td>{new Date(u.at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</td>
                         <td>
-                          {({ teach: "解释", diagnose: "分析", review: "审查", repair: "修订", overview: "导读", flashcards: "制卡" } as Record<string, string>)[u.stage] ?? u.stage}
+                          {({ teach: "解释", diagnose: "分析", review: "审查", repair: "修订", overview: "导读", flashcards: "制卡", practice: "同类题生成" } as Record<string, string>)[u.stage] ?? u.stage}
                         </td>
                         <td>{u.model ?? "—"}</td>
                         <td className="num">

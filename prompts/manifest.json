@@ -1,8 +1,9 @@
 {
-  "pipelineVersion": "2026-09-22.5",
+  "pipelineVersion": "2026-12-21.1",
   "tasks": {
     "common": "common.v1.txt",
     "overview": "overview.v1.txt",
+    "practice": "practice.v1.txt",
     "diagnose": "diagnose.v1.txt",
     "teach": "teach.v4.txt",
     "child": "child.v1.txt",
