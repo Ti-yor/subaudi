@@ -21,6 +21,7 @@ import {
 import { Pdf, type ReaderStatus } from "./Pdf";
 import { TextDoc } from "./TextDoc";
 import { Margin, type Failure, type Target } from "./Margin";
+import { LinkedReading, type LinkedSelection } from "./LinkedReading";
 import { ReadingRecords } from "./ReadingRecords";
 import { FindBar, type FindRequest } from "./FindBar";
 import { Palette, type Command } from "./Palette";
@@ -81,6 +82,11 @@ function App() {
   const [view, setView] = useState<"read" | "cards">("read");
   const [sidebar, setSidebar] = useState(localStorage.getItem("sidebar") !== "0");
   const [panel, setPanel] = useState(false);
+  const [linked, setLinked] = useState<LinkedSelection | null>(null);
+  const togglePanel = () => {
+    setLinked(null);
+    setPanel(!!linked || !panel);
+  };
   const [section, setSection] = useState<"library" | "outline" | "records">(
     localStorage.getItem("outline") === "1" ? "outline" : "library",
   );
@@ -350,6 +356,7 @@ function App() {
     setFind(previousFind.current?.doc === id && !locate.current ? previousFind.current : null);
     previousFind.current = activeFind;
     setDocId(id);
+    setLinked(null);
     setView("read");
     setFraming(false);
     setPanel(false);
@@ -380,6 +387,7 @@ function App() {
     openDoc(did);
   };
   const openExp = (id: string) => {
+    setLinked(null);
     generation.current++;
     setBusy(false);
     setExpId(id);
@@ -457,6 +465,16 @@ function App() {
   }, []);
 
   /* ───── selection ───── */
+  const openLinked = (anchor?: Target["anchor"]) => {
+    if (!doc || doc.id !== docId) return;
+    const position = getPosition(doc.id);
+    const block = anchor?.block ?? position?.block ?? doc.blocks[0]?.id;
+    const page = doc.format === "pdf"
+      ? (anchor && /^p\d+$/.test(anchor.block) ? Number(anchor.block.slice(1)) : position?.page ?? 1) - 1
+      : doc.blocks.find(b => b.id === block)?.page;
+    setLinked({ quote: anchor?.quote.trim() ?? "", point: { block, page } });
+    setSel(null);
+  };
   const captureSelection = (e: React.MouseEvent<HTMLElement>, container: HTMLElement) => {
     if ((e.target as HTMLElement).closest("button, a, input, textarea, select, summary, .reader-bar")) return;
     const context = e.type === "contextmenu";
@@ -467,6 +485,7 @@ function App() {
         return;
       }
       if (context) e.preventDefault();
+      if (linked && !context && container === readerRoot.current && !found.parent) openLinked(found.anchor);
       const range = getSelection()!.getRangeAt(0);
       const rects = [...range.getClientRects()].filter((r) => r.width > 0);
       const first = rects[0] ?? range.getBoundingClientRect();
@@ -498,6 +517,7 @@ function App() {
 
   /* ───── explain ───── */
   const run = async (target: Target, opts: { question?: string; complex?: boolean; query?: string } = {}) => {
+    setLinked(null);
     setSel(null);
     setPanel(true);
     setOverview(null);
@@ -554,6 +574,7 @@ function App() {
     if (!doc) return;
     const id = block ?? doc.blocks.find((b) => b.text.trim())?.id;
     if (!id) return toast("这份资料还没有可读取的文字");
+    setLinked(null);
     setPanel(true);
     setDraft(null);
     setFailure(null);
@@ -663,9 +684,9 @@ function App() {
     { id: "ref", label: "添加参考资料…", icon: "book", run: () => void importDocs(null, true) },
     ...(state?.components.anki ? [{ id: "cards", label: view === "cards" ? "回到阅读" : "打开卡片库", icon: "cards" as const, run: () => setView(view === "cards" ? "read" : "cards") }] : []),
     ...(doc && view === "read" ? [{ id: "find", label: "查找当前正文", icon: "search" as const, keys: mod + "+F",
-      run: openFind }] : []),
+      run: openFind }, { id: "linked", label: "联动阅读 · 查出处", icon: "book" as const, run: () => openLinked() }] : []),
     { id: "side", label: sidebar ? "隐藏侧栏" : "显示侧栏", icon: "sidebar", keys: mod + "+\\", run: () => setSidebar(!sidebar) },
-    { id: "margin", label: panel ? "隐藏解释栏" : "显示解释栏", icon: "panel", keys: mod + "+J", run: () => setPanel(!panel) },
+    { id: "margin", label: panel && !linked ? "隐藏解释栏" : "显示解释栏", icon: "panel", keys: mod + "+J", run: togglePanel },
     ...(doc ? [{ id: "guide", label: "AI 导读当前部分", icon: "guide" as const, run: () => void showOverview() }] : []),
     { id: "theme-light", label: "主题：明亮", icon: "sun", run: () => setTheme("light") },
     { id: "theme-sepia", label: "主题：护眼", icon: "sun", run: () => setTheme("sepia") },
@@ -692,6 +713,7 @@ function App() {
     if (e.key === "Escape" && activeFind) return activeFind.close();
     if (e.key === "Escape" && sel) return setSel(null);
     if (e.key === "Escape" && framing) return setFraming(false);
+    if (e.key === "Escape" && linked && view === "read") return setLinked(null);
     if (!m) return;
     const k = e.key.toLowerCase();
     if (k === "tab" && previous && view === "read") {
@@ -716,7 +738,7 @@ function App() {
       setSidebar((v) => !v);
     } else if (k === "j") {
       e.preventDefault();
-      setPanel((v) => !v);
+      togglePanel();
     } else if (k === "e" && sel) {
       e.preventDefault();
       void run(sel.target);
@@ -738,6 +760,8 @@ function App() {
   const usage = state.usage;
   const usagePct = usage.budget ? usage.spent / usage.budget : 0;
   const showWelcome = !state.docs.length;
+  const canLink = sel && !sel.target.parent && !sel.target.anchor.region;
+  const toolbarWidth = canLink ? 416 : 340;
   return (
     <>
       <header className="titlebar">
@@ -775,7 +799,7 @@ function App() {
             </button>
           </div>}
           {view === "read" && !showWelcome && (
-            <button className="icon-btn" title={`解释栏（${mod}+J）`} aria-pressed={panel} onClick={() => setPanel(!panel)}>
+            <button className="icon-btn" title={`解释栏（${mod}+J）`} aria-pressed={panel && !linked} onClick={togglePanel}>
               <Icon name="panel" />
             </button>
           )}
@@ -1058,6 +1082,9 @@ function App() {
           )}
         </main>
 
+        {linked && doc && doc.id === docId && (
+          <LinkedReading key={doc.id} doc={doc} state={state} seed={linked} close={() => setLinked(null)} jump={jump} />
+        )}
         {panel && !showWelcome && (
           <Margin
             exp={exp}
@@ -1128,7 +1155,7 @@ function App() {
           className="selbar"
           role="toolbar"
           aria-label="选区操作"
-          style={{ left: Math.max(8, Math.min(sel.x - 170, innerWidth - 348)), top: sel.below ? sel.y : undefined, bottom: sel.below ? undefined : innerHeight - sel.y }}
+          style={{ left: Math.max(8, Math.min(sel.x - toolbarWidth / 2, innerWidth - toolbarWidth - 8)), top: sel.below ? sel.y : undefined, bottom: sel.below ? undefined : innerHeight - sel.y }}
           onMouseDown={(e) => e.preventDefault()}
         >
           <button className="main" title={`解释（${mod}+E）`} onClick={() => void run(sel.target)}>
@@ -1141,12 +1168,14 @@ function App() {
               setOverview(null);
               setFailure(null);
               setDraft({ ...sel.target, focus: true });
+              setLinked(null);
               setPanel(true);
             }}
           >
             <Icon name="ask" size={15} />
             提问
           </button>
+          {canLink && <button onClick={() => openLinked(sel.target.anchor)}><Icon name="book" size={15} />查出处</button>}
           {!sel.target.parent && (
             <>
               <span className="div" />

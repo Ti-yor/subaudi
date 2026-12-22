@@ -21,6 +21,7 @@ const api: API = {
   overview: invoke("overview"),
   state: invoke("state"),
   doc: invoke("doc"),
+  linkedBlocks: invoke("linked-blocks"),
   find: invoke("find"),
   collections: invoke("collections"),
   exportNotes: invoke("export-notes"),

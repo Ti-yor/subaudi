@@ -1,6 +1,7 @@
 import { _electron as electron } from "playwright-core";
 import path from "node:path";
-import { readFileSync, mkdirSync } from "node:fs";
+import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { PDFDocument } from "pdf-lib";
 // UI smoke test: imports every fixture, walks select → ask → settings → explain → highlight →
 // overview → search → PDF → slides → themes → cards, screenshots each step, fails on any page error.
 // The model API is stubbed inside the main process, so no key or tokens are needed.
@@ -40,6 +41,43 @@ const importFile = async (f) => {
 for (const f of ["数字与扫描混合.pdf", "幻灯片示例.pptx", "重排示例.docx", "中文.txt", "入门教材.md"]) await importFile(f);
 await page.waitForSelector(".text-column");
 await shot("02-reader-md");
+// Local comparison works before AI is configured. The current paragraph is excluded.
+const selectTerm = async (block, word) => page.evaluate(({ block, word }) => {
+  const el = document.querySelector(`.text-column [data-block="${block}"]`);
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    const at = node.textContent.indexOf(word);
+    if (at < 0) continue;
+    getSelection().setBaseAndExtent(node, at, node, at + word.length);
+    document.querySelector(".reader").dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    return;
+  }
+  throw Error("Missing fixture term " + word);
+}, { block, word });
+await selectTerm("b2", "独立");
+await page.click(".selbar button:has-text('查出处')");
+const linked = page.locator(".linked-panel");
+await linked.locator(".linked-hit").filter({ hasText: "显然" }).waitFor();
+if (await linked.locator(".linked-hit").count() !== 1) throw Error("Unexpected current paragraph or unrelated source");
+await linked.locator("summary").click();
+await linked.getByLabel("重排示例.docx").check();
+await linked.locator("summary").click();
+const bookHit = linked.locator(".linked-hit").filter({ hasText: "充分条件" });
+await bookHit.waitFor();
+await shot("02-linked-reading");
+await bookHit.click();
+await linked.locator(".linked-text mark").getByText("独立", { exact: true }).waitFor();
+if (!await page.locator(".text-column").getByText(/请检查独立条件/).isVisible()) throw Error("Preview left the reader");
+await linked.getByText("返回结果", { exact: false }).click();
+await linked.locator(".linked-hit").filter({ hasText: "显然" }).click();
+await linked.locator(".linked-text").waitFor();
+if (!await linked.getByText("下一段").isDisabled()) throw Error("Prior context includes the current paragraph");
+await selectTerm("b2", "二阶矩");
+await linked.getByText(/前文里没有找到/).waitFor();
+if (await linked.getByLabel("查出处").inputValue() !== "二阶矩") throw Error("Selection did not update");
+await linked.getByTitle("关闭联动阅读").click();
+await page.waitForSelector(".linked-panel", { state: "detached" });
 // select a sentence in the first paragraph block
 const box = await page.evaluate(() => {
   const el = [...document.querySelectorAll(".text-column [data-block] p, .text-column [data-block]")].find((e) => (e.textContent || "").length > 30);
@@ -166,6 +204,32 @@ await page.waitForTimeout(700);
 await shot("17-dark");
 await page.evaluate(() => { document.documentElement.dataset.theme = "sepia"; });
 await shot("18-sepia");
+// A jump into another PDF must survive the initial load and sidebar resize.
+const sample = await PDFDocument.create();
+for (const line of ["First", "Second", "Third"]) sample.addPage().drawText("Example " + line, { x: 40, y: 700 });
+const comparison = path.join(profile, "comparison.pdf");
+writeFileSync(comparison, await sample.save());
+await importFile(comparison);
+await page.waitForFunction(async () => {
+  const api = window.subaudi;
+  const doc = (await api.state()).docs.find(d => d.name === "comparison.pdf");
+  return doc && (await api.linkedBlocks(doc.id)).some(b => b.page === 2 && b.text.includes("Third"));
+});
+await page.click(".doc-row:has-text('幻灯片示例')");
+await page.waitForSelector(".slide-mark");
+await page.keyboard.press("Control+K");
+await page.locator(".palette-input input").fill("联动阅读");
+await page.locator(".palette-item").filter({ hasText: "联动阅读" }).click();
+await linked.getByLabel("查出处").fill("Example");
+await linked.getByLabel("查出处").press("Enter");
+await linked.locator("summary").click();
+await linked.getByLabel("comparison.pdf").check();
+await linked.locator(".linked-hit").filter({ hasText: "Third" }).click();
+await linked.getByText("定位原文").click();
+await page.waitForSelector('.pdf-page [data-block="p3"]');
+await page.waitForFunction(() => document.querySelector(".page-input")?.value === "3");
+await page.keyboard.press("Control+Tab");
+await page.waitForSelector(".slide-mark");
 await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
 await page.click(".tab-switch button:has-text('卡片')");
 await page.waitForTimeout(2500);

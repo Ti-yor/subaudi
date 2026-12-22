@@ -1123,6 +1123,14 @@ if (primary) app.whenReady().then(async () => {
   });
   on("launch-files", () => pendingFiles.splice(0, 200));
   on("doc", (id: unknown) => getDoc(z.string().parse(id)));
+  // Only text and navigation metadata cross IPC, never embedded slide images.
+  on("linked-blocks", (id: unknown) => {
+    const doc = getDoc(z.string().min(1).max(200).parse(id));
+    return doc.blocks.filter(b => b.kind !== "image").map(b => ({
+      id: b.id, page: b.page, locator: b.locator,
+      text: doc.format === "md" && /[#*_`\[<&~]/.test(b.text) ? markdownText(b.text) : b.readingText ?? b.text,
+    }));
+  });
   on("find", (q: unknown, raw: unknown) => {
     const query = z.string().max(200).parse(q).trim();
     const opts = z
